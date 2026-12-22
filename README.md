@@ -6,6 +6,10 @@
 
 Полное ТЗ, статус и подводные камни: [docs/spec.md](docs/spec.md).
 
+## Скачать
+
+[lil-island.exe](https://github.com/lilmarsxlll/lil-island/releases/latest/download/lil-island.exe) для Windows, последняя версия. Установка не нужна. Все версии лежат в [Releases](https://github.com/lilmarsxlll/lil-island/releases).
+
 ## Getting started
 
 ```sh
@@ -37,6 +41,15 @@ cargo run demo
 На каждый пуш в `main` и на каждый pull request GitHub проверяет форматирование, запускает линтер и тесты на Linux и Windows, а потом собирает `.exe`.
 
 Готовый файл: вкладка [Actions](https://github.com/lilmarsxlll/lil-island/actions), последний зеленый запуск, внизу архив `lil-island-windows`. Хранится 30 дней.
+
+## Новый релиз
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub прогонит тесты, соберет `.exe` и сам создаст релиз. Номер версии в теге каждый раз новый.
 
 ## Устройство
 
