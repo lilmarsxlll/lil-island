@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use directories::ProjectDirs;
 use island_core::Config;
-use island_core::config::Position;
+use island_core::config::{Colors, Position};
 use toml_edit::{DocumentMut, Item};
 
 pub fn load() -> Result<Config> {
@@ -27,6 +27,11 @@ pub fn save_transparency(percent: u8) -> Result<()> {
     save("colors", &transparency(percent))
 }
 
+/// Все цвета и их интенсивность.
+pub fn save_colors(colors: &Colors) -> Result<()> {
+    save("colors", &color_values(colors)?)
+}
+
 pub fn save_scale(scale: f32) -> Result<()> {
     save("size", &size_scale(scale))
 }
@@ -41,6 +46,13 @@ fn transparency(percent: u8) -> DocumentMut {
     let mut values = DocumentMut::new();
     values["transparency"] = toml_edit::value(i64::from(percent));
     values
+}
+
+fn color_values(colors: &Colors) -> Result<DocumentMut> {
+    let mut values = toml_edit::ser::to_document(colors)?;
+    // Прозрачность выбирают отдельно, ее сохраняет `save_transparency`.
+    values.remove("transparency");
+    Ok(values)
 }
 
 fn size_scale(scale: f32) -> DocumentMut {
@@ -94,7 +106,12 @@ fn with_values(text: &str, name: &str, values: &DocumentMut) -> Result<String> {
         {
             *value.decor_mut() = old.decor().clone();
         }
-        section.insert(key, item);
+        // `insert` заменил бы и ключ, а с ним пропал бы комментарий над строкой.
+        if let Some(old) = section.get_mut(key) {
+            *old = item;
+        } else {
+            section.insert(key, item);
+        }
     }
     let new = document.to_string();
     // toml_edit переводит строки только через `\n`, а в Windows файл обычно с `\r\n`.
@@ -107,7 +124,7 @@ fn with_values(text: &str, name: &str, values: &DocumentMut) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use island_core::config::Anchor;
+    use island_core::config::{Anchor, Color};
 
     use super::*;
 
@@ -155,6 +172,29 @@ mod tests {
             assert_eq!(config.position, position(), "{old}");
             assert_eq!(config.size, Config::from_toml(old).unwrap().size, "{old}");
         }
+    }
+
+    #[test]
+    fn colors_are_saved_without_transparency_and_comments_stay() {
+        let colors = Colors {
+            accent: Color([0x11, 0x22, 0x33, 0xff]),
+            accent_intensity: 30,
+            transparency: 70,
+            ..Colors::default()
+        };
+        let expected = DEFAULT
+            .replace("accent = \"#ffcc33\"", "accent = \"#112233\"")
+            .replace("accent_intensity = 50", "accent_intensity = 30");
+        let new = with_values(DEFAULT, "colors", &color_values(&colors).unwrap()).unwrap();
+        assert_eq!(new, expected);
+        let saved = Config::from_toml(&new).unwrap().colors;
+        assert_eq!(
+            saved,
+            Colors {
+                transparency: 0,
+                ..colors
+            }
+        );
     }
 
     #[test]

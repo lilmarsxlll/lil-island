@@ -9,6 +9,7 @@ use eframe::egui::{
 use island_core::config::{Color, Colors};
 use island_core::{Command, IslandState, SourceId, View};
 
+pub mod color_window;
 mod compact;
 mod expanded;
 mod icons;
@@ -21,6 +22,7 @@ pub enum Action {
     Pin(SourceId),
 }
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub background: Color32,
     pub text: Color32,
@@ -33,10 +35,14 @@ impl Palette {
     pub fn new(colors: &Colors) -> Self {
         let convert = |Color([r, g, b, a])| Color32::from_rgba_unmultiplied(r, g, b, a);
         Self {
-            background: convert(colors.background),
-            text: convert(colors.text),
+            background: convert(
+                colors
+                    .background
+                    .with_intensity(colors.background_intensity),
+            ),
+            text: convert(colors.text.with_intensity(colors.text_intensity)),
             text_muted: convert(colors.text_muted),
-            accent: convert(colors.accent),
+            accent: convert(colors.accent.with_intensity(colors.accent_intensity)),
             surface: convert(colors.surface),
         }
     }

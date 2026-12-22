@@ -12,6 +12,7 @@ const TOGGLE: &str = "toggle";
 const QUIT: &str = "quit";
 const SIZE: &str = "size";
 const ANIMATION: &str = "animation";
+const COLOR: &str = "color";
 /// После двоеточия идут проценты.
 const TRANSPARENCY: &str = "transparency:";
 /// Шаг выбора прозрачности в меню, в процентах.
@@ -27,6 +28,8 @@ pub enum TrayEvent {
     Size,
     /// Открыть окно с плавностью анимаций.
     Animation,
+    /// Открыть окно с цветами.
+    Color,
     Quit,
 }
 
@@ -36,7 +39,7 @@ pub struct Tray {
     toggle: MenuItem,
     /// Пункты выбора прозрачности и их проценты.
     transparency: Vec<(u8, CheckMenuItem)>,
-    _icon: TrayIcon,
+    icon: TrayIcon,
 }
 
 impl Tray {
@@ -66,6 +69,7 @@ impl Tray {
                 // Ползунков в меню трея не бывает, поэтому они в отдельных окнах.
                 &MenuItem::with_id(SIZE, "Размер островка", true, None),
                 &MenuItem::with_id(ANIMATION, "Анимации", true, None),
+                &MenuItem::with_id(COLOR, "Цвет", true, None),
             ],
         )?;
         let menu =
@@ -81,8 +85,15 @@ impl Tray {
             events,
             toggle,
             transparency: levels,
-            _icon: icon,
+            icon,
         })
+    }
+
+    /// Картинка в том же виде, что и в [`Tray::new`].
+    pub fn set_icon(&self, rgba: Vec<u8>, side: u32) -> Result<(), Box<dyn std::error::Error>> {
+        self.icon
+            .set_icon(Some(Icon::from_rgba(rgba, side, side)?))?;
+        Ok(())
     }
 
     /// Меняет надпись в меню под текущее состояние.
@@ -151,6 +162,7 @@ fn menu_event(id: &str) -> Option<TrayEvent> {
         QUIT => Some(TrayEvent::Quit),
         SIZE => Some(TrayEvent::Size),
         ANIMATION => Some(TrayEvent::Animation),
+        COLOR => Some(TrayEvent::Color),
         _ => {
             let percent = id.strip_prefix(TRANSPARENCY)?.parse().ok()?;
             Some(TrayEvent::Transparency(percent))

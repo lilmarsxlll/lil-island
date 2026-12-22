@@ -1,12 +1,13 @@
 //! Картинка для трея: островок с обложкой внутри, цвет берется из настроек.
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
-use island_core::config::Color;
+use island_core::config::{Color, Colors};
 
 pub const SIDE: u32 = 32;
 
 /// RGBA без умножения на прозрачность.
-pub fn draw(Color([r, g, b, _]): Color) -> Vec<u8> {
+pub fn draw(colors: &Colors) -> Vec<u8> {
+    let Color([r, g, b, _]) = colors.accent.with_intensity(colors.accent_intensity);
     let island = Rect::from_center_size(pos2(16.0, 16.0), vec2(30.0, 16.0));
     let cover = pos2(9.0, 16.0);
     let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
@@ -38,7 +39,10 @@ mod tests {
 
     #[test]
     fn icon_has_a_body_a_hole_and_transparent_corners() {
-        let rgba = draw(Color([1, 2, 3, 0xff]));
+        let rgba = draw(&Colors {
+            accent: Color([1, 2, 3, 0xff]),
+            ..Colors::default()
+        });
         let pixel = |x: usize, y: usize| &rgba[(y * SIDE as usize + x) * 4..][..4];
         assert_eq!(rgba.len(), (SIDE * SIDE * 4) as usize);
         assert_eq!(pixel(20, 16), [1, 2, 3, 0xff]);

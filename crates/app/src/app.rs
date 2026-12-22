@@ -1,5 +1,6 @@
 //! Окно виджета: события платформы, наведение, перетаскивание, размер, положение.
 
+use std::mem;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use crate::placement;
 use crate::settings;
 use crate::tray_icon;
 use crate::ui::slider_window::Slider;
-use crate::ui::{self, Action, Palette, size_window};
+use crate::ui::{self, Action, Palette, color_window, size_window};
 
 const ANIMATION_SLIDER: Slider = Slider {
     title: "Анимации",
@@ -38,6 +39,8 @@ pub struct App {
     size_window: bool,
     /// Открыто ли окно с плавностью анимаций.
     animation_window: bool,
+    /// Какой цвет выбран в окне с цветами. `None`, если окно закрыто.
+    color_window: Option<color_window::Target>,
     size: Glide,
     fade: Fade,
     /// Размер окна, который мы запросили последним.
@@ -57,7 +60,7 @@ impl App {
         let platform = island_platform::spawn(backend, move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
         let tray = Tray::new(
-            tray_icon::draw(config.colors.accent),
+            tray_icon::draw(&config.colors),
             tray_icon::SIDE,
             config.colors.transparency,
             move || ctx.request_repaint(),
@@ -78,6 +81,7 @@ impl App {
             visible: true,
             size_window: false,
             animation_window: false,
+            color_window: None,
             fade: Fade::new(View::Clock),
             size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
@@ -198,22 +202,31 @@ impl App {
                     tray.set_island_visible(self.visible);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
                 }
-                TrayEvent::Size | TrayEvent::Animation => {
-                    // Размер и анимации подбирают на глаз, поэтому островок должен быть виден.
+                TrayEvent::Size | TrayEvent::Animation | TrayEvent::Color => {
+                    // Размер, анимации и цвет подбирают на глаз, поэтому островок должен быть виден.
                     if !self.visible {
                         self.visible = true;
                         tray.set_island_visible(true);
                         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     }
-                    let (open, slider) = if event == TrayEvent::Size {
-                        (&mut self.size_window, size_window::SLIDER)
-                    } else {
-                        (&mut self.animation_window, ANIMATION_SLIDER)
+                    let (was_open, id) = match event {
+                        TrayEvent::Size => (
+                            mem::replace(&mut self.size_window, true),
+                            size_window::SLIDER.id(),
+                        ),
+                        TrayEvent::Animation => (
+                            mem::replace(&mut self.animation_window, true),
+                            ANIMATION_SLIDER.id(),
+                        ),
+                        _ => {
+                            let was_open = self.color_window.is_some();
+                            self.color_window.get_or_insert_default();
+                            (was_open, color_window::id())
+                        }
                     };
-                    if *open {
-                        ctx.send_viewport_cmd_to(slider.id(), ViewportCommand::Focus);
+                    if was_open {
+                        ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
                     }
-                    *open = true;
                 }
                 TrayEvent::Transparency(percent) => {
                     tray.set_transparency(percent);
@@ -263,6 +276,33 @@ impl App {
         }
         self.animation_window = !output.closed;
         if output.value.is_some() || output.closed {
+            ctx.request_repaint();
+        }
+    }
+
+    fn show_color_window(&mut self, ctx: &Context) {
+        let Some(target) = &mut self.color_window else {
+            return;
+        };
+        let output = color_window::show(ctx, target, &mut self.config.colors);
+        if output.changed {
+            self.palette = Palette::new(&self.config.colors);
+        }
+        if output.released {
+            if let Err(error) = settings::save_colors(&self.config.colors) {
+                tracing::warn!("цвета не сохранены: {error:#}");
+            }
+            if let Some(tray) = &self.tray
+                && let Err(error) =
+                    tray.set_icon(tray_icon::draw(&self.config.colors), tray_icon::SIDE)
+            {
+                tracing::warn!(%error, "значок в трее не перекрашен");
+            }
+        }
+        if output.closed {
+            self.color_window = None;
+        }
+        if output.changed || output.closed {
             ctx.request_repaint();
         }
     }
@@ -397,6 +437,7 @@ impl eframe::App for App {
 
         self.show_size_window(&ctx);
         self.show_animation_window(&ctx);
+        self.show_color_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
     }
 }
