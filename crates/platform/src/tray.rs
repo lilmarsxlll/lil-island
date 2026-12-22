@@ -10,6 +10,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 const TOGGLE: &str = "toggle";
 const QUIT: &str = "quit";
+const SIZE: &str = "size";
 /// После двоеточия идут проценты.
 const TRANSPARENCY: &str = "transparency:";
 /// Шаг выбора прозрачности в меню, в процентах.
@@ -21,6 +22,8 @@ pub enum TrayEvent {
     Toggle,
     /// Прозрачность фона в процентах, от 0 до 100.
     Transparency(u8),
+    /// Открыть окно с размером островка.
+    Size,
     Quit,
 }
 
@@ -55,7 +58,11 @@ impl Tray {
         let settings = Submenu::with_items(
             "Настройки",
             true,
-            &[&Submenu::with_items("Прозрачность", true, &choices)?],
+            &[
+                &Submenu::with_items("Прозрачность", true, &choices)?,
+                // Ползунка в меню трея не бывает, поэтому он в отдельном окне.
+                &MenuItem::with_id(SIZE, "Размер островка", true, None),
+            ],
         )?;
         let menu =
             Menu::with_items(&[&toggle, &settings, &PredefinedMenuItem::separator(), &quit])?;
@@ -138,6 +145,7 @@ fn menu_event(id: &str) -> Option<TrayEvent> {
     match id {
         TOGGLE => Some(TrayEvent::Toggle),
         QUIT => Some(TrayEvent::Quit),
+        SIZE => Some(TrayEvent::Size),
         _ => {
             let percent = id.strip_prefix(TRANSPARENCY)?.parse().ok()?;
             Some(TrayEvent::Transparency(percent))

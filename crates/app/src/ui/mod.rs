@@ -12,6 +12,7 @@ use island_core::{Command, IslandState, SourceId, View};
 mod compact;
 mod expanded;
 mod icons;
+pub mod size_window;
 mod track_bar;
 
 pub enum Action {

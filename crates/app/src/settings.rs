@@ -27,9 +27,20 @@ pub fn save_transparency(percent: u8) -> Result<()> {
     save("colors", &transparency(percent))
 }
 
+pub fn save_scale(scale: f32) -> Result<()> {
+    save("size", &size_scale(scale))
+}
+
 fn transparency(percent: u8) -> DocumentMut {
     let mut values = DocumentMut::new();
     values["transparency"] = toml_edit::value(i64::from(percent));
+    values
+}
+
+fn size_scale(scale: f32) -> DocumentMut {
+    let mut values = DocumentMut::new();
+    // Без округления 1.15 записалось бы как 1.149999976158142.
+    values["scale"] = toml_edit::value((f64::from(scale) * 100.0).round() / 100.0);
     values
 }
 
@@ -118,6 +129,16 @@ mod tests {
                 .replace("anchor = \"top-center\"", "anchor = \"bottom-right\"")
                 .replace("offset = [0.0, 8.0]", "offset = [24.0, 8.0]");
             assert_eq!(with_position(&old), expected);
+        }
+    }
+
+    #[test]
+    fn only_scale_changes_and_it_stays_short() {
+        for (scale, text) in [(1.15, "1.15"), (2.0, "2.0"), (2.5, "2.5")] {
+            let expected = DEFAULT.replace("scale = 1.0 #", &format!("scale = {text} #"));
+            let new = with_values(DEFAULT, "size", &size_scale(scale)).unwrap();
+            assert_eq!(new, expected);
+            assert_eq!(Config::from_toml(&new).unwrap().size.scale, scale);
         }
     }
 

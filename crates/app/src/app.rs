@@ -15,7 +15,7 @@ use island_platform::{Backend, Monitor, Platform};
 use crate::placement;
 use crate::settings;
 use crate::tray_icon;
-use crate::ui::{self, Action, Palette};
+use crate::ui::{self, Action, Palette, size_window};
 
 pub struct App {
     config: Config,
@@ -26,6 +26,8 @@ pub struct App {
     /// `None`, если трея в системе нет.
     tray: Option<Tray>,
     visible: bool,
+    /// Открыто ли окно с размером островка.
+    size_window: bool,
     size: Spring,
     /// Размер окна, который мы запросили последним.
     window: Vec2,
@@ -63,6 +65,7 @@ impl App {
             monitors: island_platform::monitors(),
             tray,
             visible: true,
+            size_window: false,
             size: Spring::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
             placed_at: None,
@@ -182,6 +185,18 @@ impl App {
                     tray.set_island_visible(self.visible);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
                 }
+                TrayEvent::Size => {
+                    // Размер подбирают на глаз, поэтому островок должен быть виден.
+                    if !self.visible {
+                        self.visible = true;
+                        tray.set_island_visible(true);
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    }
+                    if self.size_window {
+                        ctx.send_viewport_cmd_to(size_window::id(), ViewportCommand::Focus);
+                    }
+                    self.size_window = true;
+                }
                 TrayEvent::Transparency(percent) => {
                     tray.set_transparency(percent);
                     self.config.colors.transparency = percent;
@@ -191,6 +206,27 @@ impl App {
                 }
                 TrayEvent::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
+        }
+    }
+
+    fn show_size_window(&mut self, ctx: &Context) {
+        if !self.size_window {
+            return;
+        }
+        let output = size_window::show(ctx, &self.palette, self.config.size.scale);
+        if let Some(scale) = output.scale {
+            self.config.size.scale = scale;
+            ctx.request_repaint();
+        }
+        if output.released
+            && let Err(error) = settings::save_scale(self.config.size.scale)
+        {
+            tracing::warn!("размер островка не сохранен: {error:#}");
+        }
+        if output.closed {
+            self.size_window = false;
+            // Окно закроется, когда его не покажут в следующем кадре.
+            ctx.request_repaint();
         }
     }
 
@@ -304,6 +340,7 @@ impl eframe::App for App {
             self.handle(action);
         }
 
+        self.show_size_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
     }
 }
