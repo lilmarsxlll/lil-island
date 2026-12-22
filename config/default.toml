@@ -6,6 +6,7 @@ text = "#ffffff"
 text_muted = "#9a9aa2"
 accent = "#ffcc33"
 surface = "#2a2a2e"
+transparency = 0 # прозрачность фона в процентах, от 0 до 100, меняется и в меню трея
 
 [size] # [ширина, высота] в логических пикселях
 scale = 1.0

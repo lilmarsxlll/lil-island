@@ -3,16 +3,24 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const TOGGLE: &str = "toggle";
 const QUIT: &str = "quit";
+/// После двоеточия идут проценты.
+const TRANSPARENCY: &str = "transparency:";
+/// Шаг выбора прозрачности в меню, в процентах.
+const TRANSPARENCY_STEP: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
     /// Показать островок или скрыть его.
     Toggle,
+    /// Прозрачность фона в процентах, от 0 до 100.
+    Transparency(u8),
     Quit,
 }
 
@@ -20,14 +28,18 @@ pub enum TrayEvent {
 pub struct Tray {
     pub events: Receiver<TrayEvent>,
     toggle: MenuItem,
+    /// Пункты выбора прозрачности и их проценты.
+    transparency: Vec<(u8, CheckMenuItem)>,
     _icon: TrayIcon,
 }
 
 impl Tray {
-    /// `rgba` это квадратная картинка со стороной `side`. `wake` вызывается после события.
+    /// `rgba` это квадратная картинка со стороной `side`. `transparency` отмечается в меню.
+    /// `wake` вызывается после события.
     pub fn new(
         rgba: Vec<u8>,
         side: u32,
+        transparency: u8,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let (sender, events) = channel();
@@ -35,7 +47,18 @@ impl Tray {
 
         let toggle = MenuItem::with_id(TOGGLE, toggle_text(true), true, None);
         let quit = MenuItem::with_id(QUIT, "Выход", true, None);
-        let menu = Menu::with_items(&[&toggle, &PredefinedMenuItem::separator(), &quit])?;
+        let levels = transparency_items(transparency);
+        let choices: Vec<&dyn IsMenuItem> = levels
+            .iter()
+            .map(|(_, item)| item as &dyn IsMenuItem)
+            .collect();
+        let settings = Submenu::with_items(
+            "Настройки",
+            true,
+            &[&Submenu::with_items("Прозрачность", true, &choices)?],
+        )?;
+        let menu =
+            Menu::with_items(&[&toggle, &settings, &PredefinedMenuItem::separator(), &quit])?;
         let icon = TrayIconBuilder::new()
             .with_id("lil-island")
             .with_tooltip("lil-island")
@@ -46,6 +69,7 @@ impl Tray {
         Ok(Self {
             events,
             toggle,
+            transparency: levels,
             _icon: icon,
         })
     }
@@ -54,6 +78,27 @@ impl Tray {
     pub fn set_island_visible(&self, visible: bool) {
         self.toggle.set_text(toggle_text(visible));
     }
+
+    /// Оставляет в меню одну галочку. Вызывать после каждого выбора: нажатый пункт меню
+    /// переключает только свою.
+    pub fn set_transparency(&self, percent: u8) {
+        for (level, item) in &self.transparency {
+            item.set_checked(*level == percent);
+        }
+    }
+}
+
+/// Если в файле настроек стоит промежуточное значение, галочки не будет ни у кого.
+fn transparency_items(current: u8) -> Vec<(u8, CheckMenuItem)> {
+    (0..=100)
+        .step_by(TRANSPARENCY_STEP)
+        .map(|level| {
+            let id = format!("{TRANSPARENCY}{level}");
+            let checked = level == current;
+            let item = CheckMenuItem::with_id(id, format!("{level}%"), true, checked, None);
+            (level, item)
+        })
+        .collect()
 }
 
 fn toggle_text(visible: bool) -> &'static str {
@@ -83,10 +128,36 @@ fn listen(events: Sender<TrayEvent>, wake: Arc<dyn Fn() + Send + Sync>) {
         }
     }));
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        match event.id().as_ref() {
-            TOGGLE => send(TrayEvent::Toggle),
-            QUIT => send(TrayEvent::Quit),
-            _ => {}
+        if let Some(event) = menu_event(event.id().as_ref()) {
+            send(event);
         }
     })));
+}
+
+fn menu_event(id: &str) -> Option<TrayEvent> {
+    match id {
+        TOGGLE => Some(TrayEvent::Toggle),
+        QUIT => Some(TrayEvent::Quit),
+        _ => {
+            let percent = id.strip_prefix(TRANSPARENCY)?.parse().ok()?;
+            Some(TrayEvent::Transparency(percent))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_transparency_item_reports_its_own_level() {
+        let items = transparency_items(30);
+        let levels: Vec<u8> = items.iter().map(|(level, _)| *level).collect();
+        assert_eq!(levels, [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+        for (level, item) in items {
+            let event = menu_event(item.id().as_ref());
+            assert_eq!(event, Some(TrayEvent::Transparency(level)));
+            assert_eq!(item.is_checked(), level == 30, "{level}");
+        }
+    }
 }

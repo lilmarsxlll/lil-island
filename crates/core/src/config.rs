@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -28,6 +29,9 @@ pub struct Colors {
     pub accent: Color,
     /// Фон дорожек и неактивных кнопок.
     pub surface: Color,
+    /// Прозрачность фона островка в процентах: 0 сплошной, 100 фона не видно.
+    #[serde(deserialize_with = "percent")]
+    pub transparency: u8,
 }
 
 impl Default for Colors {
@@ -38,6 +42,7 @@ impl Default for Colors {
             text_muted: Color([0x9a, 0x9a, 0xa2, 0xff]),
             accent: Color([0xff, 0xcc, 0x33, 0xff]),
             surface: Color([0x2a, 0x2a, 0x2e, 0xff]),
+            transparency: 0,
         }
     }
 }
@@ -149,6 +154,14 @@ impl Default for Behavior {
     }
 }
 
+fn percent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    let value = i64::deserialize(deserializer)?;
+    u8::try_from(value)
+        .ok()
+        .filter(|percent| *percent <= 100)
+        .ok_or_else(|| D::Error::custom(format!("ожидалось число от 0 до 100, получено {value}")))
+}
+
 /// Цвет RGBA. В файле записывается как `#RRGGBB` или `#RRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -212,6 +225,22 @@ mod tests {
         assert_eq!(parse("#ff0000").unwrap().to_string(), "#ff0000");
         for bad in ["ff0000", "#ff00", "#gg0000", "#яяя"] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn transparency_is_a_percentage() {
+        let parse = |value: &str| Config::from_toml(&format!("[colors]\ntransparency = {value}"));
+        for good in [0, 35, 100] {
+            assert_eq!(
+                parse(&good.to_string()).unwrap().colors.transparency,
+                good,
+                "{good}"
+            );
+        }
+        for bad in ["-1", "101", "300"] {
+            let error = parse(bad).unwrap_err().to_string();
+            assert!(error.contains("от 0 до 100"), "{error}");
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Файл настроек: чтение при запуске и запись места, куда островок перетащили.
+//! Файл настроек: чтение при запуске и запись того, что поменяли мышью или в меню трея.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -19,11 +19,25 @@ pub fn load() -> Result<Config> {
     Config::from_toml(&text).with_context(|| format!("ошибка в настройках {}", path.display()))
 }
 
-/// Файл перечитывается: его могли поправить, пока виджет работает.
 pub fn save_position(position: &Position) -> Result<()> {
+    save("position", &toml_edit::ser::to_document(position)?)
+}
+
+pub fn save_transparency(percent: u8) -> Result<()> {
+    save("colors", &transparency(percent))
+}
+
+fn transparency(percent: u8) -> DocumentMut {
+    let mut values = DocumentMut::new();
+    values["transparency"] = toml_edit::value(i64::from(percent));
+    values
+}
+
+/// Файл перечитывается: его могли поправить, пока виджет работает.
+fn save(section: &str, values: &DocumentMut) -> Result<()> {
     let path = path()?;
     let text = read(&path)?.unwrap_or_default();
-    let text = with_position(&text, position)
+    let text = with_values(&text, section, values)
         .with_context(|| format!("ошибка в настройках {}", path.display()))?;
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)
@@ -47,15 +61,15 @@ fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Меняет в тексте настроек раздел `[position]`, комментарии и остальное не трогает.
-fn with_position(text: &str, position: &Position) -> Result<String> {
+/// Меняет в разделе `name` только поля из `values`, комментарии и остальное не трогает.
+fn with_values(text: &str, name: &str, values: &DocumentMut) -> Result<String> {
     let mut document: DocumentMut = text.parse()?;
     let section = document
-        .entry("position")
+        .entry(name)
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
-        .context("position должен быть разделом")?;
-    for (key, item) in toml_edit::ser::to_document(position)?.iter() {
+        .with_context(|| format!("{name} должен быть разделом"))?;
+    for (key, item) in values.iter() {
         let mut item = item.clone();
         // Комментарий в конце строки хранится вместе со значением.
         if let Some(value) = item.as_value_mut()
@@ -90,6 +104,11 @@ mod tests {
         }
     }
 
+    fn with_position(text: &str) -> String {
+        let values = toml_edit::ser::to_document(&position()).unwrap();
+        with_values(text, "position", &values).unwrap()
+    }
+
     #[test]
     fn only_position_changes_and_comments_stay() {
         for newline in ["\n", "\r\n"] {
@@ -98,16 +117,32 @@ mod tests {
                 .replace("monitor = 0 #", "monitor = 1 #")
                 .replace("anchor = \"top-center\"", "anchor = \"bottom-right\"")
                 .replace("offset = [0.0, 8.0]", "offset = [24.0, 8.0]");
-            assert_eq!(with_position(&old, &position()).unwrap(), expected);
+            assert_eq!(with_position(&old), expected);
         }
     }
 
     #[test]
     fn position_is_added_when_there_was_none() {
         for old in ["", "[size]\nscale = 1.5\n", "position = { monitor = 3 }\n"] {
-            let config = Config::from_toml(&with_position(old, &position()).unwrap()).unwrap();
+            let config = Config::from_toml(&with_position(old)).unwrap();
             assert_eq!(config.position, position(), "{old}");
             assert_eq!(config.size, Config::from_toml(old).unwrap().size, "{old}");
+        }
+    }
+
+    #[test]
+    fn only_transparency_changes_and_the_rest_of_colors_stays() {
+        let expected = DEFAULT.replace("transparency = 0 #", "transparency = 40 #");
+        assert_ne!(expected, DEFAULT);
+        let new = with_values(DEFAULT, "colors", &transparency(40)).unwrap();
+        assert_eq!(new, expected);
+
+        for old in ["", "[colors]\ntext = \"#112233\"\n\n[size]\nscale = 1.5\n"] {
+            let new = with_values(old, "colors", &transparency(40)).unwrap();
+            let mut config = Config::from_toml(&new).unwrap();
+            assert_eq!(config.colors.transparency, 40, "{old}");
+            config.colors.transparency = 0;
+            assert_eq!(config, Config::from_toml(old).unwrap(), "{old}");
         }
     }
 }

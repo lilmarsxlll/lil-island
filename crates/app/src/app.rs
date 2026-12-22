@@ -46,6 +46,7 @@ impl App {
         let tray = Tray::new(
             tray_icon::draw(config.colors.accent),
             tray_icon::SIDE,
+            config.colors.transparency,
             move || ctx.request_repaint(),
         )
         .inspect_err(|error| tracing::warn!(%error, "значок в трее не создан"))
@@ -181,6 +182,13 @@ impl App {
                     tray.set_island_visible(self.visible);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
                 }
+                TrayEvent::Transparency(percent) => {
+                    tray.set_transparency(percent);
+                    self.config.colors.transparency = percent;
+                    if let Err(error) = settings::save_transparency(percent) {
+                        tracing::warn!("прозрачность не сохранена: {error:#}");
+                    }
+                }
                 TrayEvent::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
@@ -272,7 +280,10 @@ impl eframe::App for App {
         ui.painter().rect_filled(
             island,
             CornerRadius::same(radius as u8),
-            self.palette.background,
+            // Только заливка: этим же цветом написан текст на выбранном источнике.
+            self.palette
+                .background
+                .gamma_multiply(1.0 - f32::from(self.config.colors.transparency) / 100.0),
         );
 
         let cover = self.cover_texture(&ctx);
