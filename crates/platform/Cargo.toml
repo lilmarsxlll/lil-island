@@ -16,11 +16,14 @@ tray-icon = { workspace = true, features = ["ksni"] }
 
 [target.'cfg(windows)'.dependencies]
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 windows = { workspace = true, features = [
     "Foundation_Collections",
     "Media_Control",
     "Storage_Streams",
     "UI_Notifications_Management",
+    "Web_Http",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio_Endpoints",
@@ -35,6 +38,8 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

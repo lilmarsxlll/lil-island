@@ -13,6 +13,8 @@ mod demo;
 pub mod tray;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod yandex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {

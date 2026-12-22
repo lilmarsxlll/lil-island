@@ -11,6 +11,7 @@ use island_core::Command;
 
 use crate::Emitter;
 
+mod http;
 mod media;
 mod mixer;
 pub(crate) mod monitors;

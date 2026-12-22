@@ -4,7 +4,8 @@
 //! [`Message`] в очередь. Состояние меняет один поток, поэтому блокировки не нужны.
 //!
 //! Описание трека и обложку плеер отдает не сразу, а зависший не отдаст никогда. Их читает
-//! отдельный короткий поток и возвращает той же очередью.
+//! отдельный короткий поток и возвращает той же очередью. Если обложки нет, а источник это Яндекс
+//! Музыка, тот же поток ищет ее в каталоге сервиса.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,13 +28,15 @@ use windows::Media::Control::{
 use windows::Storage::Streams::DataReader;
 use windows::core::{Error, HRESULT, Interface as _, Ref, Result, RuntimeType};
 
-use super::{source_name, volume};
-use crate::{Emitter, cover};
+use super::{http, source_name, volume};
+use crate::{Emitter, cover, yandex};
 
 /// Сколько ждать ответа источника.
 const TIMEOUT: Duration = Duration::from_secs(2);
 /// `HRESULT_FROM_WIN32(ERROR_TIMEOUT)`.
-const TIMED_OUT: HRESULT = HRESULT::from_components(1, 7, 1460);
+pub(super) const TIMED_OUT: HRESULT = HRESULT::from_components(1, 7, 1460);
+/// Обложка часто приходит чуть позже названия. Столько ждем ее от Яндекс Музыки, прежде чем искать.
+const COVER_DELAY: Duration = Duration::from_secs(1);
 /// Обложки больше этого не читаем.
 const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -60,6 +63,12 @@ pub(super) struct Details {
     title: String,
     artist: String,
     cover: Option<Cover>,
+}
+
+impl Details {
+    fn same_track(&self, title: &str, artist: &str) -> bool {
+        self.title == title && self.artist == artist
+    }
 }
 
 pub(super) fn run(
@@ -227,6 +236,8 @@ struct Source {
     media: MediaSession,
     /// Последнее, что источник сам сообщил о позиции.
     timeline: Option<Timeline>,
+    /// Обложку, которой нет у плеера, можно найти в каталоге Яндекс Музыки.
+    yandex: bool,
     /// Последний запрос описания. Ответы на прежние запросы устарели.
     request: u64,
     properties_token: i64,
@@ -262,6 +273,7 @@ impl Source {
         };
         let mut source = Self {
             session,
+            yandex: yandex::is_source(app_id, &media.source_name),
             media,
             timeline,
             request: 0,
@@ -287,17 +299,38 @@ impl Source {
 
         let session = self.session.clone();
         let id = self.media.id.clone();
-        thread::spawn(move || match read_details(&session) {
-            Ok(details) => {
-                // Ошибка значит, что поток медиа завершился, сообщать некому.
+        let search = self.yandex;
+        // Трек, обложка которого уже есть.
+        let ready = self.media.cover.is_some();
+        let ready = ready.then(|| (self.media.title.clone(), self.media.artist.clone()));
+        thread::spawn(move || {
+            let details = match read_details(&session) {
+                Ok(details) => details,
+                Err(error) => {
+                    tracing::debug!(id = id.0, %error, "описание не прочитано");
+                    return;
+                }
+            };
+            let ready = ready.is_some_and(|(title, artist)| details.same_track(&title, &artist));
+            let search = search && !ready && details.cover.is_none() && !details.title.is_empty();
+            let (title, artist) = (details.title.clone(), details.artist.clone());
+            // Ошибка значит, что поток медиа завершился, сообщать некому.
+            let sent = outbox.send(Message::Details(id.clone(), request, details));
+            if search
+                && sent.is_ok()
+                && let Some(details) = find_cover(&session, title, artist)
+            {
                 let _ = outbox.send(Message::Details(id, request, details));
             }
-            Err(error) => tracing::debug!(id = id.0, %error, "описание не прочитано"),
         });
     }
 
     fn apply_details(&mut self, request: u64, details: Details) {
         if request != self.request {
+            return;
+        }
+        // Обложку того же трека не теряем: она могла найтись в каталоге, а не у плеера.
+        if details.cover.is_none() && details.same_track(&self.media.title, &self.media.artist) {
             return;
         }
         self.media.title = details.title;
@@ -427,6 +460,49 @@ fn read_details(session: &Session) -> Result<Details> {
             None
         }),
     })
+}
+
+/// Обложка трека, которую плеер не отдал вместе с названием. `None`, если ее нет нигде или трек
+/// уже сменился.
+fn find_cover(session: &Session, title: String, artist: String) -> Option<Details> {
+    thread::sleep(COVER_DELAY);
+    if let Ok(details) = read_details(session) {
+        if !details.same_track(&title, &artist) {
+            return None;
+        }
+        if details.cover.is_some() {
+            return Some(details);
+        }
+    }
+    match search_cover(&title, &artist) {
+        Ok(Some(cover)) => {
+            tracing::debug!(title, "обложка взята из каталога Яндекс Музыки");
+            Some(Details {
+                title,
+                artist,
+                cover: Some(cover),
+            })
+        }
+        Ok(None) => {
+            tracing::debug!(title, artist, "в каталоге Яндекс Музыки трека нет");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(title, %error, "каталог Яндекс Музыки не ответил");
+            None
+        }
+    }
+}
+
+fn search_cover(
+    title: &str,
+    artist: &str,
+) -> std::result::Result<Option<Cover>, Box<dyn std::error::Error>> {
+    let response = http::get(&yandex::search_url(title, artist))?;
+    let Some(url) = yandex::cover_url(&response, title, artist)? else {
+        return Ok(None);
+    };
+    Ok(Some(cover::decode(&http::get(&url)?)?))
 }
 
 fn read_cover(properties: &MediaProperties) -> Result<Option<Cover>> {
