@@ -1,0 +1,19 @@
+[package]
+name = "lil-island"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+island-core.workspace = true
+island-platform.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+directories.workspace = true
+eframe.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

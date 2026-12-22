@@ -1,10 +1,51 @@
 # lil-island
 
-A new project. More to come.
+Медиа виджет для Windows в стиле Dynamic Island: часы, музыка, громкость и уведомления в одном островке.
+
+Полное ТЗ, статус и подводные камни: [docs/spec.md](docs/spec.md).
 
 ## Getting started
 
 ```sh
 git clone git@github.com:lilmarsxlll/lil-island.git
 cd lil-island
+cargo run demo
 ```
+
+Режим `demo` показывает выдуманный плеер и уведомления, работает на Linux и Windows. На Windows команда `cargo run` без аргумента берет настоящие данные системы.
+
+На Linux виджет не двигает себя к краю экрана: список мониторов пока читается только в Windows, а Wayland вообще не дает окнам выбирать место. Если тайловый менеджер растянет окно, сделай плавающим окно с классом `lil-island`.
+
+## Команды
+
+| Команда | Что делает |
+| --- | --- |
+| `cargo run demo` | виджет с выдуманными данными |
+| `cargo test` | тесты |
+| `cargo clippy` | линтер |
+| `cargo check --target x86_64-pc-windows-gnu` | проверка кода Windows прямо из Linux |
+| `cargo build --release --target x86_64-pc-windows-gnu` | релизный `.exe` из Linux, ляжет в `target/x86_64-pc-windows-gnu/release/` |
+
+Для сборки `.exe` нужен линкер mingw: в Arch это `sudo pacman -S mingw-w64-gcc`.
+
+Подробные логи: `RUST_LOG=debug cargo run demo`.
+
+## Устройство
+
+```
+crates/core      модели, события, команды, состояние, настройки. Без ОС и UI, легко тестировать
+crates/platform  источники данных: demo.rs и windows/ (media, volume, notifications, monitors)
+crates/app       окно, анимация, отрисовка (egui)
+config/          пример настроек
+```
+
+Поток данных один: платформа шлет `Event`, `IslandState` решает, что показать, UI рисует и возвращает `Command`.
+
+## Настройки
+
+Скопируй [config/default.toml](config/default.toml) сюда:
+
+- Windows: `%APPDATA%\lil-island\config\config.toml`
+- Linux: `~/.config/lil-island/config.toml`
+
+Файл читается при запуске. Опечатка в имени поля или цвете дает понятную ошибку, а не молчаливый сброс.

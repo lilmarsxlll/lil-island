@@ -1,0 +1,88 @@
+//! Все, что зависит от ОС. Наружу торчат только события, команды и список мониторов.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use island_core::{Command, Event};
+
+#[cfg(any(windows, test))]
+mod cover;
+mod demo;
+#[cfg(windows)]
+mod windows;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// Настоящие данные Windows.
+    #[cfg(windows)]
+    Windows,
+    /// Выдуманные данные. Работает на любой ОС, нужен для разработки UI.
+    Demo,
+}
+
+impl Default for Backend {
+    #[cfg(windows)]
+    fn default() -> Self {
+        Self::Windows
+    }
+
+    #[cfg(not(windows))]
+    fn default() -> Self {
+        Self::Demo
+    }
+}
+
+/// Прямоугольник монитора без панели задач, в физических пикселях.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Monitor {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Связь UI с платформой.
+pub struct Platform {
+    pub events: Receiver<Event>,
+    pub commands: Sender<Command>,
+}
+
+/// Отправитель событий, который заодно будит UI.
+#[derive(Clone)]
+pub(crate) struct Emitter {
+    events: Sender<Event>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Emitter {
+    /// Возвращает `false`, когда UI закрыт и поток пора завершать.
+    pub(crate) fn emit(&self, event: Event) -> bool {
+        let alive = self.events.send(event).is_ok();
+        (self.wake)();
+        alive
+    }
+}
+
+/// Запускает фоновые потоки. `wake` вызывается после каждого события.
+pub fn spawn(backend: Backend, wake: impl Fn() + Send + Sync + 'static) -> Platform {
+    let (event_tx, events) = channel();
+    let (commands, command_rx) = channel();
+    let emitter = Emitter {
+        events: event_tx,
+        wake: Arc::new(wake),
+    };
+    match backend {
+        #[cfg(windows)]
+        Backend::Windows => windows::spawn(emitter, command_rx),
+        Backend::Demo => demo::spawn(emitter, command_rx),
+    }
+    Platform { events, commands }
+}
+
+/// Мониторы, основной идет первым. Пустой список значит, что ОС их не сообщает.
+pub fn monitors() -> Vec<Monitor> {
+    #[cfg(windows)]
+    return windows::monitors::list();
+    #[cfg(not(windows))]
+    return Vec::new();
+}

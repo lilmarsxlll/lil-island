@@ -1,0 +1,27 @@
+# Настройки lil-island. Любое поле можно убрать, тогда возьмется значение по умолчанию.
+
+[colors] # #RRGGBB или #RRGGBBAA
+background = "#000000"
+text = "#ffffff"
+text_muted = "#9a9aa2"
+accent = "#ffcc33"
+surface = "#2a2a2e"
+
+[size] # [ширина, высота] в логических пикселях
+scale = 1.0
+clock = [120.0, 36.0]
+compact = [280.0, 36.0]
+notification = [340.0, 64.0]
+expanded = [380.0, 196.0]
+corner_radius = 32.0
+
+[position]
+monitor = 0 # 0 это основной монитор
+anchor = "top-center" # top-left, top-center, top-right, bottom-left, bottom-center, bottom-right
+offset = [0.0, 8.0]
+
+[behavior]
+clock_format = "%H:%M"
+volume_ms = 1500
+notification_ms = 4000
+collapse_delay_ms = 300
