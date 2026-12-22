@@ -1,5 +1,7 @@
 # lil-island
 
+[![CI](https://github.com/lilmarsxlll/lil-island/actions/workflows/ci.yml/badge.svg)](https://github.com/lilmarsxlll/lil-island/actions/workflows/ci.yml)
+
 Медиа виджет для Windows в стиле Dynamic Island: часы, музыка, громкость и уведомления в одном островке.
 
 Полное ТЗ, статус и подводные камни: [docs/spec.md](docs/spec.md).
@@ -29,6 +31,12 @@ cargo run demo
 Для сборки `.exe` нужен линкер mingw: в Arch это `sudo pacman -S mingw-w64-gcc`.
 
 Подробные логи: `RUST_LOG=debug cargo run demo`.
+
+## CI
+
+На каждый пуш в `main` и на каждый pull request GitHub проверяет форматирование, запускает линтер и тесты на Linux и Windows, а потом собирает `.exe`.
+
+Готовый файл: вкладка [Actions](https://github.com/lilmarsxlll/lil-island/actions), последний зеленый запуск, внизу архив `lil-island-windows`. Хранится 30 дней.
 
 ## Устройство
 
