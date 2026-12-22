@@ -29,8 +29,8 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
 
 fn run(emitter: &Emitter, commands: &Receiver<Command>) {
     let mut sessions = vec![
-        session("yandex", "Яндекс Музыка", 0, Some(false)),
-        session("firefox", "Firefox", 1, None),
+        session("yandex", "Яндекс Музыка", 0, Some(false), 0.7),
+        session("firefox", "Firefox", 1, None, 1.0),
     ];
     sessions[1].status = PlaybackStatus::Paused;
     let mut volume = Volume {
@@ -72,7 +72,13 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
     }
 }
 
-fn session(id: &str, source: &str, track: usize, favorite: Option<bool>) -> MediaSession {
+fn session(
+    id: &str,
+    source: &str,
+    track: usize,
+    favorite: Option<bool>,
+    level: f32,
+) -> MediaSession {
     let mut session = MediaSession {
         id: SourceId(id.into()),
         source_name: source.into(),
@@ -91,6 +97,10 @@ fn session(id: &str, source: &str, track: usize, favorite: Option<bool>) -> Medi
             seek: true,
         },
         favorite,
+        volume: Some(Volume {
+            level,
+            muted: false,
+        }),
     };
     load_track(&mut session, track);
     session
@@ -138,7 +148,8 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         | Command::Next(id)
         | Command::Previous(id)
         | Command::Seek(id, _)
-        | Command::SetFavorite(id, _) => id,
+        | Command::SetFavorite(id, _)
+        | Command::SetSourceVolume(id, _) => id,
         Command::SetVolume(_) => return,
     };
     let Some(session) = sessions.iter_mut().find(|s| &s.id == id) else {
@@ -161,6 +172,12 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         Command::Previous(_) => load_track(session, track + TRACKS.len() - 1),
         Command::Seek(_, position) => session.set_position(position, Instant::now()),
         Command::SetFavorite(_, favorite) => session.favorite = Some(favorite),
+        Command::SetSourceVolume(_, level) => {
+            session.volume = Some(Volume {
+                level: level.clamp(0.0, 1.0),
+                muted: false,
+            });
+        }
         Command::SetVolume(_) => {}
     }
 }

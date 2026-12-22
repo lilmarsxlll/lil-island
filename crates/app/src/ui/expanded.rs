@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
-use island_core::{Command, MediaSession, PlaybackStatus};
+use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
 use super::{Action, Frame, cover, icons, text, track_bar};
 
@@ -39,7 +39,7 @@ pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
             area.width() - 64.0 * s,
         );
     }
-    action.or(volume(ui, frame, area))
+    action.or(volumes(ui, frame, area))
 }
 
 fn header(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, area: Rect) -> Option<Action> {
@@ -155,20 +155,57 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, area: Rect) -> O
     command.map(Action::Command)
 }
 
-fn volume(ui: &Ui, frame: &Frame<'_>, area: Rect) -> Option<Action> {
+/// Нота это громкость выбранного источника, динамик это общая громкость системы.
+fn volumes(ui: &Ui, frame: &Frame<'_>, area: Rect) -> Option<Action> {
+    let session = frame.state.active_session();
+    let source = session.and_then(|s| Some((&s.id, s.volume?)));
+    let system = frame.state.volume();
+    // Два ползунка стоят друг над другом, а один по центру строки с кнопками.
+    let shift = if source.is_some() && system.is_some() {
+        11.0
+    } else {
+        0.0
+    };
+    let source = source.and_then(|(id, volume)| {
+        let level = slider(
+            ui,
+            frame,
+            area,
+            "source_volume",
+            -shift,
+            volume,
+            icons::note,
+        )?;
+        Some(Command::SetSourceVolume(id.clone(), level))
+    });
+    let system = system.and_then(|volume| {
+        let level = slider(ui, frame, area, "volume", shift, volume, icons::speaker)?;
+        Some(Command::SetVolume(level))
+    });
+    source.or(system).map(Action::Command)
+}
+
+/// Возвращает новый уровень, если ползунок двигают.
+fn slider(
+    ui: &Ui,
+    frame: &Frame<'_>,
+    area: Rect,
+    name: &str,
+    shift: f32,
+    volume: Volume,
+    icon: fn(&Painter, Rect, Color32),
+) -> Option<f32> {
     let s = frame.scale;
-    let volume = frame.state.volume()?;
-    let y = area.top() + 96.0 * s;
-    let icon = Rect::from_center_size(pos2(area.left() + 200.0 * s, y), vec2(14.0, 14.0) * s);
-    icons::speaker(ui.painter(), icon, frame.palette.text_muted);
+    let y = area.top() + (96.0 + shift) * s;
+    let place = Rect::from_center_size(pos2(area.left() + 200.0 * s, y), vec2(14.0, 14.0) * s);
+    icon(ui.painter(), place, frame.palette.text_muted);
     let bar = Rect::from_min_max(
         pos2(area.left() + 218.0 * s, y - 3.0 * s),
         pos2(area.right(), y + 3.0 * s),
     );
     let level = if volume.muted { 0.0 } else { volume.level };
-    let output = track_bar::show(ui, "volume", bar, level, true, frame.palette);
-    let level = output.dragged.or(output.released)?;
-    Some(Action::Command(Command::SetVolume(level)))
+    let output = track_bar::show(ui, name, bar, level, true, frame.palette);
+    output.dragged.or(output.released)
 }
 
 fn sources(ui: &Ui, frame: &Frame<'_>, active: &MediaSession, area: Rect) -> Option<Action> {

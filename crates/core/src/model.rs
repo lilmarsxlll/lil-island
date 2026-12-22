@@ -59,6 +59,8 @@ pub struct MediaSession {
     pub controls: Controls,
     /// `None`, если для источника "Избранное" не поддерживается.
     pub favorite: Option<bool>,
+    /// Громкость самого источника, без учета общей. `None`, если он еще не выводил звук.
+    pub volume: Option<Volume>,
 }
 
 impl MediaSession {
@@ -145,5 +147,8 @@ pub enum Command {
     Previous(SourceId),
     Seek(SourceId, Duration),
     SetFavorite(SourceId, bool),
+    /// Общая громкость системы.
     SetVolume(f32),
+    /// Громкость одного источника.
+    SetSourceVolume(SourceId, f32),
 }

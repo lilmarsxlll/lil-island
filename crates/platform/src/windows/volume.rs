@@ -1,4 +1,4 @@
-//! Общая громкость системы через Core Audio.
+//! Громкость через Core Audio: общая здесь, отдельных источников в [`super::mixer`].
 //!
 //! Windows зовет обработчики из своих потоков, и трогать из них звук нельзя: можно поймать
 //! взаимную блокировку. Поэтому они только кладут [`Message`] в очередь, а громкость читает и
@@ -6,14 +6,14 @@
 //!
 //! TODO:
 //! - хук `WH_KEYBOARD_LL` на `VK_VOLUME_*`: глотаем клавишу и меняем громкость сами, тогда
-//!   системный индикатор не появляется. Хуку нужен поток с циклом сообщений;
-//! - громкость отдельного источника через `IAudioSessionManager2` и `ISimpleAudioVolume`.
+//!   системный индикатор не появляется. Хуку нужен поток с циклом сообщений.
 
+use std::collections::HashMap;
 use std::iter;
 use std::ptr;
 use std::sync::mpsc::{Receiver, Sender};
 
-use island_core::{Event, Volume};
+use island_core::{Event, SourceId, Volume};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
@@ -25,15 +25,23 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{PCWSTR, Result, implement_decl};
 
+use super::media;
+use super::mixer::Mixer;
 use crate::Emitter;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug)]
 pub(super) enum Message {
-    /// Пользователь двигает ползунок. Уровень от 0.0 до 1.0.
+    /// Пользователь двигает общий ползунок. Уровень от 0.0 до 1.0.
     Set(f32),
+    /// Пользователь двигает ползунок источника.
+    SetSource(SourceId, f32),
+    /// Новый список источников и их AppUserModelId.
+    Sources(Vec<(SourceId, String)>),
     /// Громкость поменялась: из-за нас, клавиш или другой программы.
     Changed,
-    /// Звук теперь идет через другое устройство.
+    /// Какое-то приложение начало или перестало выводить звук.
+    SessionsChanged,
+    /// Звук теперь идет через другое устройство, или набор устройств поменялся.
     DeviceChanged,
 }
 
@@ -41,6 +49,7 @@ pub(super) fn run(
     emitter: &Emitter,
     outbox: Sender<Message>,
     inbox: &Receiver<Message>,
+    media: &Sender<media::Message>,
 ) -> Result<()> {
     let device_listener: IMMNotificationClient = DeviceListener(outbox.clone()).into();
     // SAFETY: COM инициализирован в этом потоке, обработчик живет до конца функции.
@@ -51,6 +60,9 @@ pub(super) fn run(
     };
 
     let mut output = open(&devices, &outbox);
+    let mut mixer = Mixer::new(outbox.clone());
+    mixer.reload(&devices);
+    let mut reported = Vec::new();
     loop {
         match output.as_ref().map(Output::read) {
             Some(Ok(volume)) => {
@@ -64,22 +76,45 @@ pub(super) fn run(
             }
             None => {}
         }
+        let volumes = mixer.read();
+        if volumes != reported {
+            // Ошибка значит, что медиа не работает, показывать громкость негде.
+            let _ = media.send(media::Message::Volumes(volumes.clone()));
+            reported = volumes;
+        }
 
         // Канал не закроется: один отправитель хранится в `device_listener`.
         let Ok(first) = inbox.recv() else { break };
         // Пока ползунок тянут, команды идут пачкой. Важна только последняя.
         let mut level = None;
+        let mut source_levels = HashMap::new();
         let mut device_changed = false;
+        let mut sessions_changed = false;
         for message in iter::once(first).chain(inbox.try_iter()) {
             tracing::debug!(?message, "громкость");
             match message {
                 Message::Set(value) => level = Some(value),
+                Message::SetSource(id, value) => {
+                    source_levels.insert(id, value);
+                }
+                Message::Sources(sources) => {
+                    mixer.set_sources(sources);
+                    // Источник мог закрыться и открыться снова, тогда медиа ждет ответа.
+                    reported.clear();
+                }
                 Message::Changed => {}
+                Message::SessionsChanged => sessions_changed = true,
                 Message::DeviceChanged => device_changed = true,
             }
         }
         if device_changed || output.is_none() {
             output = open(&devices, &outbox);
+        }
+        if device_changed || sessions_changed {
+            mixer.reload(&devices);
+        }
+        for (id, level) in &source_levels {
+            mixer.set(id, *level);
         }
         if let (Some(output), Some(level)) = (&output, level)
             && let Err(error) = output.set(level)
@@ -183,6 +218,7 @@ impl IMMNotificationClient_Impl for DeviceListener_Impl {
     }
 
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
+        let _ = self.0.send(Message::DeviceChanged);
         Ok(())
     }
 

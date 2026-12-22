@@ -157,6 +157,7 @@ mod tests {
             updated_at: now,
             controls: Controls::default(),
             favorite: None,
+            volume: None,
         }
     }
 

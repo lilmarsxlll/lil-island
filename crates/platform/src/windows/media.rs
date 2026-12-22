@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use island_core::{
-    Command, Controls, Cover, Event, MediaSession, MediaSnapshot, PlaybackStatus, SourceId,
+    Command, Controls, Cover, Event, MediaSession, MediaSnapshot, PlaybackStatus, SourceId, Volume,
 };
 use windows::Foundation::{
     AsyncOperationCompletedHandler, AsyncStatus, DateTime, IAsyncOperation, TypedEventHandler,
@@ -27,7 +27,7 @@ use windows::Media::Control::{
 use windows::Storage::Streams::DataReader;
 use windows::core::{Error, HRESULT, Interface as _, Ref, Result, RuntimeType};
 
-use super::source_name;
+use super::{source_name, volume};
 use crate::{Emitter, cover};
 
 /// Сколько ждать ответа источника.
@@ -50,6 +50,8 @@ pub(super) enum Message {
     Timeline(SourceId),
     /// Источник отказался перематывать, показываем его настоящую позицию.
     SeekRejected(SourceId),
+    /// Громкость источников от модуля volume.
+    Volumes(Vec<(SourceId, Option<Volume>)>),
     Command(Command),
 }
 
@@ -64,6 +66,7 @@ pub(super) fn run(
     emitter: &Emitter,
     outbox: Sender<Message>,
     inbox: &Receiver<Message>,
+    mixer: Sender<volume::Message>,
 ) -> Result<()> {
     let manager = wait(SessionManager::RequestAsync()?)?;
     manager.SessionsChanged(&notify(&outbox, || Message::Sessions))?;
@@ -72,6 +75,7 @@ pub(super) fn run(
     let mut sources = Sources {
         manager,
         outbox,
+        mixer,
         list: Vec::new(),
     };
     sources.reload()?;
@@ -81,7 +85,10 @@ pub(super) fn run(
         // При смене трека события идут пачкой, повторы читать незачем.
         let mut batch = vec![first];
         for message in inbox.try_iter() {
-            if matches!(message, Message::Command(_)) || !batch.contains(&message) {
+            // У громкости важен порядок: последнее значение могло уже встречаться раньше.
+            if matches!(message, Message::Command(_) | Message::Volumes(_))
+                || !batch.contains(&message)
+            {
                 batch.push(message);
             }
         }
@@ -96,6 +103,8 @@ pub(super) fn run(
 struct Sources {
     manager: SessionManager,
     outbox: Sender<Message>,
+    /// Кому сообщать, чью громкость отслеживать.
+    mixer: Sender<volume::Message>,
     list: Vec<Source>,
 }
 
@@ -124,12 +133,21 @@ impl Sources {
                 source.timeline = None;
                 source.read_timeline()
             }),
+            Message::Volumes(volumes) => {
+                for (id, volume) in volumes {
+                    self.update(&id, |source| {
+                        source.media.volume = volume;
+                        Ok(())
+                    });
+                }
+            }
             Message::Command(command) => self.execute(command),
         }
     }
 
     fn reload(&mut self) -> Result<()> {
         let mut old = std::mem::take(&mut self.list);
+        let mut apps = Vec::new();
         for session in self.manager.GetSessions()? {
             let Ok(app_id) = session.SourceAppUserModelId() else {
                 continue;
@@ -140,10 +158,15 @@ impl Sources {
             let known = old.iter().position(|source| source.media.id == id);
             let known = known.map(|index| old.swap_remove(index));
             match Source::new(session, id, &app_id, known, &self.outbox) {
-                Ok(source) => self.list.push(source),
+                Ok(source) => {
+                    apps.push((source.media.id.clone(), app_id));
+                    self.list.push(source);
+                }
                 Err(error) => tracing::warn!(app_id, %error, "источник пропущен"),
             }
         }
+        // Ошибка значит, что громкость не работает. Медиа обойдется без нее.
+        let _ = self.mixer.send(volume::Message::Sources(apps));
         Ok(())
     }
 
@@ -175,7 +198,7 @@ impl Sources {
             | Command::Next(id)
             | Command::Previous(id)
             | Command::Seek(id, _) => id.clone(),
-            Command::SetFavorite(..) | Command::SetVolume(_) => {
+            Command::SetFavorite(..) | Command::SetVolume(_) | Command::SetSourceVolume(..) => {
                 tracing::warn!(?command, "медиа не умеет эту команду");
                 return;
             }
@@ -346,7 +369,9 @@ impl Source {
                 self.media.set_position(*position, Instant::now());
                 operation
             }
-            Command::SetFavorite(..) | Command::SetVolume(_) => return Ok(()),
+            Command::SetFavorite(..) | Command::SetVolume(_) | Command::SetSourceVolume(..) => {
+                return Ok(());
+            }
         };
         // Ответа не ждем, чтобы не держать очередь.
         let command = command.clone();
@@ -388,6 +413,7 @@ fn blank(id: SourceId, source_name: String) -> MediaSession {
         updated_at: Instant::now(),
         controls: Controls::default(),
         favorite: None,
+        volume: None,
     }
 }
 

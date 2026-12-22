@@ -1,8 +1,11 @@
 //! Понятное имя источника по его AppUserModelId.
 
+use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
-use windows::core::{HSTRING, Result};
+use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use windows::core::{HSTRING, PWSTR, Result};
+
+use crate::app_match;
 
 pub(super) fn resolve(app_id: &str) -> String {
     match from_start_menu(app_id) {
@@ -17,26 +20,48 @@ pub(super) fn resolve(app_id: &str) -> String {
 /// Имя, под которым приложение стоит в меню Пуск. Годится и для обычных программ, и для
 /// приложений из Microsoft Store.
 fn from_start_menu(app_id: &str) -> Result<String> {
-    let path = HSTRING::from(format!("shell:AppsFolder\\{app_id}"));
-    // SAFETY: COM инициализирован, строку от GetDisplayName освобождаем после копирования.
+    // SAFETY: COM инициализирован, строка принадлежит нам.
     unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(&path, None)?;
-        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY)?;
-        let text = String::from_utf16_lossy(name.as_wide());
-        CoTaskMemFree(Some(name.as_ptr().cast()));
-        Ok(text)
+        Ok(take(
+            shell_item(app_id)?.GetDisplayName(SIGDN_NORMALDISPLAY)?,
+        ))
+    }
+}
+
+/// Программа, на которую указывает ярлык приложения в меню Пуск.
+pub(super) fn shortcut_target(app_id: &str) -> Result<String> {
+    // SAFETY: COM инициализирован, строка принадлежит нам.
+    unsafe {
+        Ok(take(
+            shell_item(app_id)?.GetString(&PKEY_Link_TargetParsingPath)?,
+        ))
+    }
+}
+
+fn shell_item(app_id: &str) -> Result<IShellItem2> {
+    let path = HSTRING::from(format!("shell:AppsFolder\\{app_id}"));
+    // SAFETY: COM инициализирован.
+    unsafe { SHCreateItemFromParsingName(&path, None) }
+}
+
+/// Копирует строку и освобождает исходную.
+///
+/// # Safety
+///
+/// Строку должна была выделить Windows через `CoTaskMemAlloc`.
+unsafe fn take(text: PWSTR) -> String {
+    // SAFETY: условие выше.
+    unsafe {
+        let copy = String::from_utf16_lossy(text.as_wide());
+        CoTaskMemFree(Some(text.as_ptr().cast()));
+        copy
     }
 }
 
 /// `C:\Apps\Spotify.exe` и `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify` дают `Spotify`.
 fn fallback(app_id: &str) -> String {
-    let name = app_id.rsplit(['\\', '/', '!']).next().unwrap_or(app_id);
-    let name = match name.len().checked_sub(4) {
-        Some(end) if name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case(".exe") => {
-            &name[..end]
-        }
-        _ => name,
-    };
+    let name = app_id.rsplit('!').next().unwrap_or(app_id);
+    let name = app_match::stem(name);
     if name.is_empty() { app_id } else { name }.to_owned()
 }
 

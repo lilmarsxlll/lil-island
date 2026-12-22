@@ -6,6 +6,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use island_core::{Command, Event};
 
 #[cfg(any(windows, test))]
+mod app_match;
+#[cfg(any(windows, test))]
 mod cover;
 mod demo;
 pub mod tray;

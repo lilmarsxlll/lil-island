@@ -12,6 +12,7 @@ use island_core::Command;
 use crate::Emitter;
 
 mod media;
+mod mixer;
 pub(crate) mod monitors;
 mod notifications;
 mod source_name;
@@ -20,31 +21,31 @@ mod volume;
 pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     let (media, media_inbox) = channel();
     let media_outbox = media.clone();
-    let media_emitter = emitter.clone();
-    start("media", move || {
-        media::run(&media_emitter, media_outbox, &media_inbox)
-    });
     let (volume, volume_inbox) = channel();
+    let media_emitter = emitter.clone();
+    let mixer = volume.clone();
+    start("media", move || {
+        media::run(&media_emitter, media_outbox, &media_inbox, mixer)
+    });
     let volume_outbox = volume.clone();
     let volume_emitter = emitter.clone();
+    let volume_media = media.clone();
     start("volume", move || {
-        volume::run(&volume_emitter, volume_outbox, &volume_inbox)
+        volume::run(&volume_emitter, volume_outbox, &volume_inbox, &volume_media)
     });
     start("notifications", move || notifications::run(&emitter));
 
     thread::spawn(move || {
         for command in commands {
-            match command {
-                Command::SetVolume(level) => {
-                    if volume.send(volume::Message::Set(level)).is_err() {
-                        tracing::warn!("громкость не работает, команда потеряна");
-                    }
+            let sent = match command {
+                Command::SetVolume(level) => volume.send(volume::Message::Set(level)).is_ok(),
+                Command::SetSourceVolume(id, level) => {
+                    volume.send(volume::Message::SetSource(id, level)).is_ok()
                 }
-                _ => {
-                    if media.send(media::Message::Command(command)).is_err() {
-                        tracing::warn!("медиа не работает, команда потеряна");
-                    }
-                }
+                _ => media.send(media::Message::Command(command)).is_ok(),
+            };
+            if !sent {
+                tracing::warn!("подсистема не работает, команда потеряна");
             }
         }
     });
