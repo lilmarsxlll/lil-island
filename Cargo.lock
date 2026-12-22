@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "island-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "toml",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "island-platform"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "image",
  "island-core",
@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "lil-island"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1540,8 +1540,10 @@ dependencies = [
  "eframe",
  "island-core",
  "island-platform",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "winit",
 ]
 
 [[package]]
@@ -2883,8 +2885,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
+ "serde_core",
+ "serde_spanned",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

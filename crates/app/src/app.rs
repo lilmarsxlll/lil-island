@@ -1,18 +1,19 @@
-//! Окно виджета: события платформы, наведение, анимация размера, положение.
+//! Окно виджета: события платформы, наведение, перетаскивание, анимация размера, положение.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike as _};
 use eframe::egui::{
-    ColorImage, Context, CornerRadius, TextureFilter, TextureHandle, TextureId, TextureOptions, Ui,
-    Vec2, ViewportCommand, Visuals,
+    ColorImage, Context, CornerRadius, CursorIcon, PointerButton, Pos2, Rect, Sense, TextureFilter,
+    TextureHandle, TextureId, TextureOptions, Ui, Vec2, ViewportCommand, Visuals, pos2,
 };
 use island_core::{Config, Cover, IslandState, PlaybackStatus, View};
 use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
 
 use crate::placement;
+use crate::settings;
 use crate::tray_icon;
 use crate::ui::{self, Action, Palette};
 
@@ -28,7 +29,10 @@ pub struct App {
     size: Spring,
     /// Размер окна, который мы запросили последним.
     window: Vec2,
-    placed: bool,
+    /// Масштаб экрана, для которого посчитано место окна. `None`, если место надо посчитать заново.
+    placed_at: Option<f32>,
+    /// За какую точку окна островок держат мышью. `None`, если его не двигают.
+    grab: Option<Vec2>,
     left_at: Option<Instant>,
     /// Последняя загруженная обложка, чтобы не грузить ее в видеопамять каждый кадр.
     cover: Option<(Arc<Cover>, TextureHandle)>,
@@ -46,6 +50,11 @@ impl App {
         )
         .inspect_err(|error| tracing::warn!(%error, "значок в трее не создан"))
         .ok();
+        // egui просит для окна без рамки тень, а из-за нее над окном остается полоска в пиксель.
+        #[cfg(windows)]
+        if let Some(window) = cc.winit_window() {
+            winit::platform::windows::WindowExtWindows::set_undecorated_shadow(&**window, false);
+        }
         Self {
             palette: Palette::new(&config.colors),
             state: IslandState::new(&config.behavior),
@@ -55,7 +64,8 @@ impl App {
             visible: true,
             size: Spring::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
-            placed: false,
+            placed_at: None,
+            grab: None,
             left_at: None,
             cover: None,
             config,
@@ -80,6 +90,45 @@ impl App {
         Duration::from_millis(self.config.behavior.collapse_delay_ms)
     }
 
+    /// Островок берут мышью за любое место, кроме ползунков, и переносят, в том числе на другой
+    /// монитор.
+    fn drag(&mut self, ui: &Ui, island: Rect) {
+        let ctx = ui.ctx();
+        // Кнопки и ползунки добавляются позже, поэтому лежат выше и получают мышь первыми.
+        let response = ui.interact(island, ui.scope_id().with("island"), Sense::drag());
+        if !response.dragged_by(PointerButton::Primary) {
+            if self.grab.take().is_some()
+                && let Err(error) = settings::save_position(&self.config.position)
+            {
+                tracing::warn!("место островка не сохранено: {error:#}");
+            }
+            return;
+        }
+        // Пока сдвиг не больше этого, egui считает нажатие кликом.
+        let click = ctx.options(|options| options.input_options.max_click_dist);
+        let moved = response.total_drag_delta().unwrap_or_default().length();
+        if self.grab.is_none() && moved <= click {
+            return;
+        }
+
+        let Some((cursor, corner)) = cursor_and_window(ctx) else {
+            return;
+        };
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
+        let grab = *self.grab.get_or_insert(cursor - corner);
+        if let Some(position) = placement::dragged(
+            self.window,
+            cursor - grab,
+            cursor,
+            &self.monitors,
+            ctx.pixels_per_point(),
+        ) && position != self.config.position
+        {
+            self.config.position = position;
+            self.placed_at = None;
+        }
+    }
+
     /// Окно растет сразу, а уменьшается после анимации: так содержимое не обрезается.
     fn update_window(&mut self, ctx: &Context, target: [f32; 2]) {
         let wanted = placement::window_size(target, self.config.size.scale);
@@ -88,18 +137,16 @@ impl App {
         } else {
             self.window.max(wanted)
         };
-        if size == self.window && self.placed {
+        let scale = ctx.pixels_per_point();
+        if size == self.window && self.placed_at == Some(scale) {
             return;
         }
         self.window = size;
-        self.placed = true;
+        self.placed_at = Some(scale);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-        if let Some(position) = placement::window_position(
-            size,
-            &self.config.position,
-            &self.monitors,
-            ctx.pixels_per_point(),
-        ) {
+        if let Some(position) =
+            placement::window_position(size, &self.config.position, &self.monitors, scale)
+        {
             ctx.send_viewport_cmd(ViewportCommand::OuterPosition(position));
         }
     }
@@ -152,7 +199,8 @@ impl App {
 
     /// Через сколько перерисоваться, если никто не разбудит раньше.
     fn next_repaint(&self, now: Instant) -> Duration {
-        if !self.size.settled() {
+        // Пока островок тянут, его двигает каждый кадр, а не событие мыши.
+        if !self.size.settled() || self.grab.is_some() {
             return Duration::ZERO;
         }
         let to_next_minute = 60 - u64::from(Local::now().second().min(59));
@@ -184,6 +232,12 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let now = Instant::now();
         self.handle_tray(ctx);
+        // Монитор могли подключить, отключить или сменить ему разрешение.
+        let monitors = island_platform::monitors();
+        if monitors != self.monitors {
+            self.monitors = monitors;
+            self.placed_at = None;
+        }
         while let Ok(event) = self.platform.events.try_recv() {
             self.state.apply(event, now);
         }
@@ -195,9 +249,7 @@ impl eframe::App for App {
         let now = Instant::now();
 
         let island = placement::island_rect(ui.max_rect(), self.size.value, &self.config.position);
-        let inside = ctx
-            .pointer_latest_pos()
-            .is_some_and(|pointer| island.contains(pointer));
+        let inside = pointer(&ctx).is_some_and(|pointer| island.contains(pointer));
         self.update_hover(inside, ctx.egui_is_using_pointer(), now);
 
         let view = self.state.view();
@@ -210,6 +262,7 @@ impl eframe::App for App {
         };
         self.size.target = Vec2::from(target) * sizes.scale;
         self.size.step(ctx.input(|i| i.stable_dt));
+        self.drag(ui, island);
         self.update_window(&ctx, target);
 
         let island = placement::island_rect(ui.max_rect(), self.size.value, &self.config.position);
@@ -242,6 +295,25 @@ impl eframe::App for App {
 
         ctx.request_repaint_after(self.next_repaint(now));
     }
+}
+
+/// Мышь в координатах окна. `None`, если она не над окном.
+fn pointer(ctx: &Context) -> Option<Pos2> {
+    let latest = ctx.pointer_latest_pos()?;
+    // Островок внизу экрана раскрывается вверх, и окно сдвигается под неподвижным курсором. egui
+    // до следующего движения мыши помнит прежнюю позицию.
+    Some(cursor_and_window(ctx).map_or(latest, |(cursor, corner)| (cursor - corner).to_pos2()))
+}
+
+/// Курсор и левый верхний угол окна на экране, в логических пикселях. `None`, если система их не
+/// сообщает.
+fn cursor_and_window(ctx: &Context) -> Option<(Pos2, Pos2)> {
+    let (x, y) = island_platform::cursor()?;
+    let window = ctx.input(|input| input.viewport().inner_rect)?;
+    Some((
+        pos2(x as f32, y as f32) / ctx.pixels_per_point(),
+        window.min,
+    ))
 }
 
 /// Пружина с легким перелетом, как у Dynamic Island.

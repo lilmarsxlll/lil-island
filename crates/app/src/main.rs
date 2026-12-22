@@ -1,18 +1,14 @@
 // Без консольного окна в релизе.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::fs;
-use std::io::ErrorKind;
-
-use anyhow::{Context as _, Result, anyhow, bail};
-use directories::ProjectDirs;
+use anyhow::{Result, anyhow, bail};
 use eframe::egui::ViewportBuilder;
-use island_core::Config;
 use island_platform::Backend;
 use tracing_subscriber::EnvFilter;
 
 mod app;
 mod placement;
+mod settings;
 mod tray_icon;
 mod ui;
 
@@ -29,7 +25,7 @@ fn main() -> Result<()> {
         Some("demo") => Backend::Demo,
         Some(other) => bail!("неизвестный аргумент {other:?}, доступен только demo"),
     };
-    let config = load_config()?;
+    let config = settings::load()?;
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -49,19 +45,4 @@ fn main() -> Result<()> {
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, config, backend)))),
     )
     .map_err(|error| anyhow!("не удалось открыть окно: {error}"))
-}
-
-/// Windows: `%APPDATA%\lil-island\config\config.toml`, Linux: `~/.config/lil-island/config.toml`.
-fn load_config() -> Result<Config> {
-    let dirs = ProjectDirs::from("", "", "lil-island").context("не найдена домашняя папка")?;
-    let path = dirs.config_dir().join("config.toml");
-    match fs::read_to_string(&path) {
-        Ok(text) => Config::from_toml(&text)
-            .with_context(|| format!("ошибка в настройках {}", path.display())),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            tracing::info!(path = %path.display(), "файла настроек нет, беру значения по умолчанию");
-            Ok(Config::default())
-        }
-        Err(error) => Err(error).with_context(|| format!("не читается {}", path.display())),
-    }
 }

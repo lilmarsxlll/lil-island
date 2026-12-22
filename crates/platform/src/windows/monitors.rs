@@ -1,12 +1,12 @@
-//! Список мониторов для выбора экрана.
+//! Мониторы и курсор: все в физических пикселях общего рабочего стола.
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
 use windows::core::BOOL;
 
 use crate::Monitor;
@@ -23,6 +23,16 @@ pub(crate) fn list() -> Vec<Monitor> {
     // Сортировка стабильная: основной первым, остальные в порядке ОС.
     found.sort_by_key(|(primary, _)| !primary);
     found.into_iter().map(|(_, monitor)| monitor).collect()
+}
+
+pub(crate) fn cursor() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    // SAFETY: `point` живет дольше вызова.
+    unsafe { GetCursorPos(&mut point) }
+        // Например, поверх всего открылся запрос прав администратора.
+        .inspect_err(|error| tracing::debug!(%error, "положение курсора не прочитано"))
+        .ok()?;
+    Some((point.x, point.y))
 }
 
 unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {

@@ -89,3 +89,11 @@ pub fn monitors() -> Vec<Monitor> {
     #[cfg(not(windows))]
     return Vec::new();
 }
+
+/// Положение курсора в тех же координатах, что и мониторы. `None`, если ОС его не сообщает.
+pub fn cursor() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    return windows::monitors::cursor();
+    #[cfg(not(windows))]
+    return None;
+}

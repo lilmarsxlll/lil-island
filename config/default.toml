@@ -15,7 +15,7 @@ notification = [340.0, 64.0]
 expanded = [380.0, 196.0]
 corner_radius = 32.0
 
-[position]
+[position] # меняется и сама, когда островок переносят мышью
 monitor = 0 # 0 это основной монитор
 anchor = "top-center" # top-left, top-center, top-right, bottom-left, bottom-center, bottom-right
 offset = [0.0, 8.0]

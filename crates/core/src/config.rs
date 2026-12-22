@@ -103,6 +103,15 @@ pub enum Anchor {
 }
 
 impl Anchor {
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
     /// Доля свободного места слева и сверху: 0.0, 0.5 или 1.0.
     pub fn factors(self) -> [f32; 2] {
         match self {
