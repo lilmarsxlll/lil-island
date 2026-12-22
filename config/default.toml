@@ -24,4 +24,4 @@ offset = [0.0, 8.0]
 clock_format = "%H:%M"
 volume_ms = 1500
 notification_ms = 4000
-collapse_delay_ms = 300
+collapse_delay_ms = 50

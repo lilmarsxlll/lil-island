@@ -135,7 +135,7 @@ impl Default for Behavior {
             clock_format: "%H:%M".into(),
             volume_ms: 1500,
             notification_ms: 4000,
-            collapse_delay_ms: 300,
+            collapse_delay_ms: 50,
         }
     }
 }

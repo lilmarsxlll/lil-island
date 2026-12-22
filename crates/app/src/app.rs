@@ -68,13 +68,16 @@ impl App {
             self.left_at = None;
             self.state.set_hovered(true);
         } else if self.state.view() == View::Expanded {
-            let delay = Duration::from_millis(self.config.behavior.collapse_delay_ms);
             let left_at = *self.left_at.get_or_insert(now);
-            if now >= left_at + delay {
+            if now >= left_at + self.collapse_delay() {
                 self.left_at = None;
                 self.state.set_hovered(false);
             }
         }
+    }
+
+    fn collapse_delay(&self) -> Duration {
+        Duration::from_millis(self.config.behavior.collapse_delay_ms)
     }
 
     /// Окно растет сразу, а уменьшается после анимации: так содержимое не обрезается.
@@ -161,8 +164,9 @@ impl App {
         if playing {
             wait = wait.min(Duration::from_millis(500));
         }
-        if self.left_at.is_some() {
-            wait = wait.min(Duration::from_millis(50));
+        if let Some(left_at) = self.left_at {
+            let collapse_at = left_at + self.collapse_delay();
+            wait = wait.min(collapse_at.saturating_duration_since(now));
         }
         if let Some(deadline) = self.state.next_deadline() {
             wait = wait.min(deadline.saturating_duration_since(now));
