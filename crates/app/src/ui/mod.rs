@@ -1,6 +1,6 @@
 //! Отрисовка содержимого островка. Состояние не меняет, а возвращает [`Action`].
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     Align2, Color32, CornerRadius, FontId, Image, Painter, Pos2, Rect, TextureId, Ui, UiBuilder,
@@ -90,7 +90,7 @@ fn cover(ui: &Ui, frame: &Frame<'_>, rect: Rect, radius: f32, tint: Color32) {
     }
 }
 
-/// Одна строка текста, лишнее заменяется многоточием.
+/// Одна строка текста, лишнее заменяется многоточием. Возвращает занятое место.
 fn text(
     painter: &Painter,
     position: Pos2,
@@ -99,7 +99,7 @@ fn text(
     size: f32,
     color: Color32,
     max_width: f32,
-) {
+) -> Rect {
     let mut job = eframe::egui::text::LayoutJob::simple_singleline(
         text.to_owned(),
         FontId::proportional(size),
@@ -109,4 +109,26 @@ fn text(
     let galley = painter.layout_job(job);
     let rect = anchor.anchor_size(position, vec2(galley.size().x, galley.size().y));
     painter.galley(rect.min, galley, color);
+    rect
+}
+
+fn format_time(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_is_formatted_with_hours_only_when_needed() {
+        assert_eq!(format_time(Duration::from_secs(65)), "1:05");
+        assert_eq!(format_time(Duration::from_secs(3661)), "1:01:01");
+    }
 }

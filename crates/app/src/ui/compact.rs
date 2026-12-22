@@ -3,7 +3,7 @@
 use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 use island_core::PlaybackStatus;
 
-use super::{Frame, cover, icons, text, track_bar};
+use super::{Frame, cover, format_time, icons, text, track_bar};
 
 pub fn clock(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     text(
@@ -33,16 +33,8 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
         cover(ui, frame, place, 7.0 * s, Color32::from_gray(110));
         icons::pause(painter, place.shrink(7.0 * s), frame.palette.text);
     }
-    text(
-        painter,
-        pos2(rect.left() + 40.0 * s, y),
-        Align2::LEFT_CENTER,
-        session.display_title(),
-        14.0 * s,
-        frame.palette.text,
-        rect.width() - 104.0 * s,
-    );
-    text(
+
+    let clock = text(
         painter,
         pos2(rect.right() - 16.0 * s, y),
         Align2::RIGHT_CENTER,
@@ -50,6 +42,33 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
         13.0 * s,
         frame.palette.text_muted,
         48.0 * s,
+    );
+    let gap = 10.0 * s;
+    let mut right = clock.left() - gap;
+    // Без длительности (радио, стримы) позиция ничего не говорит.
+    if session.duration.is_some_and(|d| !d.is_zero()) {
+        // Цвет акцента, чтобы не путать время трека с часами.
+        let time = text(
+            painter,
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            &format_time(session.position_at(frame.now)),
+            13.0 * s,
+            frame.palette.accent,
+            56.0 * s,
+        );
+        right = time.left() - gap;
+    }
+    // Названию достается все, что осталось.
+    let left = rect.left() + 40.0 * s;
+    text(
+        painter,
+        pos2(left, y),
+        Align2::LEFT_CENTER,
+        session.display_title(),
+        14.0 * s,
+        frame.palette.text,
+        (right - left).max(0.0),
     );
 }
 

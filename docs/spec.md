@@ -19,6 +19,7 @@
 | Значок в трее: скрыть, показать, выйти | demo, написано | `platform/tray.rs`, `app/tray_icon.rs` | крейт `tray-icon` |
 | Медиа со всех источников | demo, написано | `windows/media.rs` | события GSMTC |
 | Трек, пауза, перемотка, выбор источника | demo, написано | `ui/expanded.rs`, `windows/media.rs` | методы `Try...Async` из GSMTC |
+| Время трека в свернутом виде | demo, написано | `ui/compact.rs` | позиция из GSMTC |
 | Имя источника | demo, написано | `windows/source_name.rs` | имя из меню Пуск, запасной вариант из AppUserModelId |
 | Обложка трека | demo, написано | `cover.rs`, `windows/media.rs` | `Thumbnail()` из GSMTC |
 | Общая громкость | demo, написано | `windows/volume.rs` | `IAudioEndpointVolume`, смену устройства ловит `IMMNotificationClient` |

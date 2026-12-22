@@ -1,11 +1,9 @@
 //! Развернутый вид: трек, таймлайн, управление, громкость, выбор источника.
 
-use std::time::Duration;
-
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
 use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
-use super::{Action, Frame, cover, icons, text, track_bar};
+use super::{Action, Frame, cover, format_time, icons, text, track_bar};
 
 pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
     let s = frame.scale;
@@ -267,25 +265,4 @@ fn button(
     };
     icon(ui.painter(), rect, color.gamma_multiply(opacity));
     response.clicked()
-}
-
-fn format_time(time: Duration) -> String {
-    let seconds = time.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn time_is_formatted_with_hours_only_when_needed() {
-        assert_eq!(format_time(Duration::from_secs(65)), "1:05");
-        assert_eq!(format_time(Duration::from_secs(3661)), "1:01:01");
-    }
 }
