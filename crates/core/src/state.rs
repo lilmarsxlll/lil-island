@@ -28,6 +28,8 @@ pub struct IslandState {
     /// Первое уведомление в очереди показывается сейчас.
     notifications: VecDeque<Notification>,
     notification_until: Option<Instant>,
+    /// Последнее показанное. Нужно, пока островок плавно его убирает.
+    last_notification: Option<Notification>,
     hovered: bool,
     volume_for: Duration,
     notification_for: Duration,
@@ -42,6 +44,7 @@ impl IslandState {
             volume_until: None,
             notifications: VecDeque::new(),
             notification_until: None,
+            last_notification: None,
             hovered: false,
             volume_for: Duration::from_millis(behavior.volume_ms),
             notification_for: Duration::from_millis(behavior.notification_ms),
@@ -74,7 +77,7 @@ impl IslandState {
             self.volume_until = None;
         }
         if self.notification_until.is_some_and(|until| now >= until) {
-            self.notifications.pop_front();
+            self.last_notification = self.notifications.pop_front();
             self.notification_until =
                 (!self.notifications.is_empty()).then(|| now + self.notification_for);
         }
@@ -133,8 +136,11 @@ impl IslandState {
         self.volume
     }
 
+    /// Текущее уведомление, а если они кончились, то последнее показанное.
     pub fn notification(&self) -> Option<&Notification> {
-        self.notifications.front()
+        self.notifications
+            .front()
+            .or(self.last_notification.as_ref())
     }
 }
 
@@ -208,6 +214,8 @@ mod tests {
         assert_eq!(state.notification().unwrap().id, 2);
         state.tick(now + Duration::from_secs(2));
         assert_eq!(state.view(), View::Clock);
+        // Островок еще гасит его на экране.
+        assert_eq!(state.notification().unwrap().id, 2);
     }
 
     #[test]

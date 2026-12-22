@@ -13,6 +13,7 @@ mod compact;
 mod expanded;
 mod icons;
 pub mod size_window;
+pub mod slider_window;
 mod track_bar;
 
 pub enum Action {
@@ -52,16 +53,19 @@ pub struct Frame<'a> {
     pub now: Instant,
 }
 
-/// `content` это место под содержимое, `visible` это видимая сейчас часть островка.
+/// `content` это место под содержимое, `visible` это видимая сейчас часть островка, `opacity` это
+/// непрозрачность содержимого.
 pub fn show(
     ui: &mut Ui,
     frame: &Frame<'_>,
     view: View,
     content: Rect,
     visible: Rect,
+    opacity: f32,
 ) -> Option<Action> {
     let mut ui = ui.new_child(UiBuilder::new().max_rect(content));
     ui.set_clip_rect(visible);
+    ui.set_opacity(opacity);
     match view {
         View::Clock => compact::clock(&ui, frame, content),
         View::Media => compact::media(&ui, frame, content),

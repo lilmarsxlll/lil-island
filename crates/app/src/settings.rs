@@ -31,6 +31,12 @@ pub fn save_scale(scale: f32) -> Result<()> {
     save("size", &size_scale(scale))
 }
 
+pub fn save_animation(smoothness: u8) -> Result<()> {
+    let mut values = DocumentMut::new();
+    values["animation"] = toml_edit::value(i64::from(smoothness));
+    save("behavior", &values)
+}
+
 fn transparency(percent: u8) -> DocumentMut {
     let mut values = DocumentMut::new();
     values["transparency"] = toml_edit::value(i64::from(percent));

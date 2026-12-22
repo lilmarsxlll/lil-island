@@ -4,7 +4,7 @@ use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 use island_core::config::{Anchor, Position};
 use island_platform::Monitor;
 
-/// Прозрачные поля вокруг островка, чтобы пружине было куда вылететь.
+/// Прозрачные поля вокруг островка, чтобы сглаженный край не упирался в границу окна.
 const PADDING: f32 = 12.0;
 /// Ближе к краю экрана островок мышью не подвести.
 const MARGIN: f32 = 8.0;

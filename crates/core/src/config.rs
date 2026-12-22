@@ -30,7 +30,7 @@ pub struct Colors {
     /// Фон дорожек и неактивных кнопок.
     pub surface: Color,
     /// Прозрачность фона островка в процентах: 0 сплошной, 100 фона не видно.
-    #[serde(deserialize_with = "percent")]
+    #[serde(deserialize_with = "up_to::<100, _>")]
     pub transparency: u8,
 }
 
@@ -141,6 +141,9 @@ pub struct Behavior {
     pub notification_ms: u64,
     /// Пауза перед сворачиванием, когда курсор ушел, мс.
     pub collapse_delay_ms: u64,
+    /// Плавность анимаций: 0 без анимаций, 50 самые медленные.
+    #[serde(deserialize_with = "up_to::<50, _>")]
+    pub animation: u8,
 }
 
 impl Default for Behavior {
@@ -150,16 +153,18 @@ impl Default for Behavior {
             volume_ms: 1500,
             notification_ms: 4000,
             collapse_delay_ms: 50,
+            animation: 20,
         }
     }
 }
 
-fn percent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+/// Целое число от 0 до `MAX`.
+fn up_to<'de, const MAX: u8, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
     let value = i64::deserialize(deserializer)?;
     u8::try_from(value)
         .ok()
-        .filter(|percent| *percent <= 100)
-        .ok_or_else(|| D::Error::custom(format!("ожидалось число от 0 до 100, получено {value}")))
+        .filter(|value| *value <= MAX)
+        .ok_or_else(|| D::Error::custom(format!("ожидалось число от 0 до {MAX}, получено {value}")))
 }
 
 /// Цвет RGBA. В файле записывается как `#RRGGBB` или `#RRGGBBAA`.
@@ -242,5 +247,13 @@ mod tests {
             let error = parse(bad).unwrap_err().to_string();
             assert!(error.contains("от 0 до 100"), "{error}");
         }
+    }
+
+    #[test]
+    fn animation_goes_up_to_fifty() {
+        let parse = |value: u8| Config::from_toml(&format!("[behavior]\nanimation = {value}"));
+        assert_eq!(parse(50).unwrap().behavior.animation, 50);
+        let error = parse(51).unwrap_err().to_string();
+        assert!(error.contains("от 0 до 50"), "{error}");
     }
 }

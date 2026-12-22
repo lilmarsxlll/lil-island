@@ -6,6 +6,7 @@ use eframe::egui::ViewportBuilder;
 use island_platform::Backend;
 use tracing_subscriber::EnvFilter;
 
+mod animation;
 mod app;
 mod placement;
 mod settings;

@@ -26,3 +26,4 @@ clock_format = "%H:%M"
 volume_ms = 1500
 notification_ms = 4000
 collapse_delay_ms = 50
+animation = 20 # плавность анимаций от 0 до 50, меняется и ползунком из меню трея, 0 без анимаций

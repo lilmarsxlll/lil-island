@@ -1,4 +1,4 @@
-//! Окно виджета: события платформы, наведение, перетаскивание, анимация размера, положение.
+//! Окно виджета: события платформы, наведение, перетаскивание, размер, положение.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,10 +12,18 @@ use island_core::{Config, Cover, IslandState, PlaybackStatus, View};
 use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
 
+use crate::animation::{self, Fade, Glide};
 use crate::placement;
 use crate::settings;
 use crate::tray_icon;
+use crate::ui::slider_window::Slider;
 use crate::ui::{self, Action, Palette, size_window};
+
+const ANIMATION_SLIDER: Slider = Slider {
+    title: "Анимации",
+    label: "Плавность",
+    range: 0.0..=50.0,
+};
 
 pub struct App {
     config: Config,
@@ -28,7 +36,10 @@ pub struct App {
     visible: bool,
     /// Открыто ли окно с размером островка.
     size_window: bool,
-    size: Spring,
+    /// Открыто ли окно с плавностью анимаций.
+    animation_window: bool,
+    size: Glide,
+    fade: Fade,
     /// Размер окна, который мы запросили последним.
     window: Vec2,
     /// Масштаб экрана, для которого посчитано место окна. `None`, если место надо посчитать заново.
@@ -66,7 +77,9 @@ impl App {
             tray,
             visible: true,
             size_window: false,
-            size: Spring::new(Vec2::from(config.size.clock) * config.size.scale),
+            animation_window: false,
+            fade: Fade::new(View::Clock),
+            size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
             placed_at: None,
             grab: None,
@@ -185,17 +198,22 @@ impl App {
                     tray.set_island_visible(self.visible);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
                 }
-                TrayEvent::Size => {
-                    // Размер подбирают на глаз, поэтому островок должен быть виден.
+                TrayEvent::Size | TrayEvent::Animation => {
+                    // Размер и анимации подбирают на глаз, поэтому островок должен быть виден.
                     if !self.visible {
                         self.visible = true;
                         tray.set_island_visible(true);
                         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     }
-                    if self.size_window {
-                        ctx.send_viewport_cmd_to(size_window::id(), ViewportCommand::Focus);
+                    let (open, slider) = if event == TrayEvent::Size {
+                        (&mut self.size_window, size_window::SLIDER)
+                    } else {
+                        (&mut self.animation_window, ANIMATION_SLIDER)
+                    };
+                    if *open {
+                        ctx.send_viewport_cmd_to(slider.id(), ViewportCommand::Focus);
                     }
-                    self.size_window = true;
+                    *open = true;
                 }
                 TrayEvent::Transparency(percent) => {
                     tray.set_transparency(percent);
@@ -214,19 +232,49 @@ impl App {
             return;
         }
         let output = size_window::show(ctx, &self.palette, self.config.size.scale);
-        if let Some(scale) = output.scale {
+        if let Some(scale) = output.value {
             self.config.size.scale = scale;
-            ctx.request_repaint();
         }
         if output.released
             && let Err(error) = settings::save_scale(self.config.size.scale)
         {
             tracing::warn!("размер островка не сохранен: {error:#}");
         }
-        if output.closed {
-            self.size_window = false;
+        self.size_window = !output.closed;
+        if output.value.is_some() || output.closed {
             // Окно закроется, когда его не покажут в следующем кадре.
             ctx.request_repaint();
+        }
+    }
+
+    fn show_animation_window(&mut self, ctx: &Context) {
+        if !self.animation_window {
+            return;
+        }
+        let smoothness = &mut self.config.behavior.animation;
+        let output = ANIMATION_SLIDER.show(ctx, &self.palette, f32::from(*smoothness));
+        if let Some(value) = output.value {
+            *smoothness = value as u8;
+        }
+        if output.released
+            && let Err(error) = settings::save_animation(*smoothness)
+        {
+            tracing::warn!("плавность анимаций не сохранена: {error:#}");
+        }
+        self.animation_window = !output.closed;
+        if output.value.is_some() || output.closed {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Размер островка с этим содержимым, до умножения на масштаб.
+    fn view_size(&self, view: View) -> [f32; 2] {
+        let sizes = &self.config.size;
+        match view {
+            View::Clock => sizes.clock,
+            View::Media | View::Volume => sizes.compact,
+            View::Notification => sizes.notification,
+            View::Expanded => sizes.expanded,
         }
     }
 
@@ -244,7 +292,7 @@ impl App {
     /// Через сколько перерисоваться, если никто не разбудит раньше.
     fn next_repaint(&self, now: Instant) -> Duration {
         // Пока островок тянут, его двигает каждый кадр, а не событие мыши.
-        if !self.size.settled() || self.grab.is_some() {
+        if !self.size.settled() || !self.fade.settled() || self.grab.is_some() {
             return Duration::ZERO;
         }
         let to_next_minute = 60 - u64::from(Local::now().second().min(59));
@@ -297,15 +345,12 @@ impl eframe::App for App {
         self.update_hover(inside, ctx.egui_is_using_pointer(), now);
 
         let view = self.state.view();
-        let sizes = &self.config.size;
-        let target = match view {
-            View::Clock => sizes.clock,
-            View::Media | View::Volume => sizes.compact,
-            View::Notification => sizes.notification,
-            View::Expanded => sizes.expanded,
-        };
-        self.size.target = Vec2::from(target) * sizes.scale;
-        self.size.step(ctx.input(|i| i.stable_dt));
+        let target = self.view_size(view);
+        let dt = ctx.input(|i| i.stable_dt);
+        let seconds = animation::seconds(self.config.behavior.animation);
+        self.size.target = Vec2::from(target) * self.config.size.scale;
+        self.size.step(dt, seconds);
+        self.fade.step(view, dt, seconds);
         self.drag(ui, island);
         self.update_window(&ctx, target);
 
@@ -333,14 +378,25 @@ impl eframe::App for App {
                 .to_string(),
             now,
         };
-        // Содержимое сразу получает итоговый размер, а растущий островок его открывает.
-        let content = placement::island_rect(island, self.size.target, &self.config.position);
-        let content = content.translate(island.center() - content.center());
-        if let Some(action) = ui::show(ui, &frame, view, content, island) {
+        // Содержимое сразу стоит на итоговом месте, а островок, меняя размер, его открывает или
+        // закрывает.
+        let window = ui.max_rect();
+        let content = |view| {
+            let size = Vec2::from(self.view_size(view)) * self.config.size.scale;
+            placement::island_rect(window, size, &self.config.position)
+        };
+        let opacity = self.fade.current_opacity();
+        let action = ui::show(ui, &frame, view, content(view), island, opacity);
+        if let Some((previous, opacity)) = self.fade.previous() {
+            // Нажатия по гаснущему содержимому не считаются.
+            ui::show(ui, &frame, previous, content(previous), island, opacity);
+        }
+        if let Some(action) = action {
             self.handle(action);
         }
 
         self.show_size_window(&ctx);
+        self.show_animation_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
     }
 }
@@ -362,65 +418,4 @@ fn cursor_and_window(ctx: &Context) -> Option<(Pos2, Pos2)> {
         pos2(x as f32, y as f32) / ctx.pixels_per_point(),
         window.min,
     ))
-}
-
-/// Пружина с легким перелетом, как у Dynamic Island.
-struct Spring {
-    value: Vec2,
-    velocity: Vec2,
-    target: Vec2,
-}
-
-impl Spring {
-    const STIFFNESS: f32 = 320.0;
-    const DAMPING: f32 = 28.0;
-    const STEP: f32 = 1.0 / 240.0;
-
-    fn new(value: Vec2) -> Self {
-        Self {
-            value,
-            velocity: Vec2::ZERO,
-            target: value,
-        }
-    }
-
-    fn settled(&self) -> bool {
-        self.value == self.target
-    }
-
-    fn step(&mut self, dt: f32) {
-        // Мелкие шаги, чтобы пружина не разлеталась при низком FPS.
-        let mut left = dt.min(0.1);
-        while left > 0.0 && !self.settled() {
-            let step = left.min(Self::STEP);
-            left -= step;
-            let force =
-                (self.target - self.value) * Self::STIFFNESS - self.velocity * Self::DAMPING;
-            self.velocity += force * step;
-            self.value += self.velocity * step;
-            if (self.target - self.value).length() < 0.3 && self.velocity.length() < 5.0 {
-                self.value = self.target;
-                self.velocity = Vec2::ZERO;
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spring_reaches_target_with_small_overshoot() {
-        let mut spring = Spring::new(Vec2::new(120.0, 36.0));
-        spring.target = Vec2::new(380.0, 196.0);
-        let mut widest = 0.0_f32;
-        for _ in 0..120 {
-            spring.step(1.0 / 60.0);
-            widest = widest.max(spring.value.x);
-        }
-        assert!(spring.settled());
-        // Перелет должен помещаться в прозрачные поля окна (по 12 с каждой стороны).
-        assert!(widest > 380.0 && widest < 404.0, "{widest}");
-    }
 }
