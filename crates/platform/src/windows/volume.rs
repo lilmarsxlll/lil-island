@@ -3,10 +3,6 @@
 //! Windows зовет обработчики из своих потоков, и трогать из них звук нельзя: можно поймать
 //! взаимную блокировку. Поэтому они только кладут [`Message`] в очередь, а громкость читает и
 //! меняет один поток.
-//!
-//! TODO:
-//! - хук `WH_KEYBOARD_LL` на `VK_VOLUME_*`: глотаем клавишу и меняем громкость сами, тогда
-//!   системный индикатор не появляется. Хуку нужен поток с циклом сообщений.
 
 use std::collections::HashMap;
 use std::iter;
@@ -29,10 +25,17 @@ use super::media;
 use super::mixer::Mixer;
 use crate::Emitter;
 
+/// На сколько процентов меняет громкость одно нажатие клавиши, столько же и у самой Windows.
+const KEY_STEP: i32 = 2;
+
 #[derive(Debug)]
 pub(super) enum Message {
     /// Пользователь двигает общий ползунок. Уровень от 0.0 до 1.0.
     Set(f32),
+    /// Клавиша громкости: 1 громче, -1 тише.
+    Step(i32),
+    /// Клавиша "без звука".
+    ToggleMute,
     /// Пользователь двигает ползунок источника.
     SetSource(SourceId, f32),
     /// Новый список источников и их AppUserModelId.
@@ -63,11 +66,15 @@ pub(super) fn run(
     let mut mixer = Mixer::new(outbox.clone());
     mixer.reload(&devices);
     let mut reported = Vec::new();
+    let mut key_pressed = false;
     loop {
         match output.as_ref().map(Output::read) {
             Some(Ok(volume)) => {
                 if !emitter.emit(Event::Volume(volume)) {
                     break;
+                }
+                if key_pressed {
+                    emitter.emit(Event::VolumeKey);
                 }
             }
             Some(Err(error)) => {
@@ -87,13 +94,19 @@ pub(super) fn run(
         let Ok(first) = inbox.recv() else { break };
         // Пока ползунок тянут, команды идут пачкой. Важна только последняя.
         let mut level = None;
+        let mut steps = 0;
+        let mut toggle_mute = false;
         let mut source_levels = HashMap::new();
         let mut device_changed = false;
         let mut sessions_changed = false;
+        key_pressed = false;
         for message in iter::once(first).chain(inbox.try_iter()) {
             tracing::debug!(?message, "громкость");
+            key_pressed |= matches!(message, Message::Step(_) | Message::ToggleMute);
             match message {
                 Message::Set(value) => level = Some(value),
+                Message::Step(step) => steps += step,
+                Message::ToggleMute => toggle_mute = !toggle_mute,
                 Message::SetSource(id, value) => {
                     source_levels.insert(id, value);
                 }
@@ -116,10 +129,10 @@ pub(super) fn run(
         for (id, level) in &source_levels {
             mixer.set(id, *level);
         }
-        if let (Some(output), Some(level)) = (&output, level)
-            && let Err(error) = output.set(level)
+        if let Some(output) = &output
+            && let Err(error) = output.change(level, steps, toggle_mute)
         {
-            tracing::warn!(level, %error, "громкость не изменена");
+            tracing::warn!(level, steps, toggle_mute, %error, "громкость не изменена");
         }
     }
 
@@ -133,6 +146,12 @@ fn open(devices: &IMMDeviceEnumerator, outbox: &Sender<Message>) -> Option<Outpu
     Output::new(devices, outbox.clone())
         .inspect_err(|error| tracing::warn!(%error, "устройство вывода недоступно"))
         .ok()
+}
+
+/// Уровень после `steps` нажатий, всегда целое число процентов.
+fn stepped(level: f32, steps: i32) -> f32 {
+    let percent = (level * 100.0).round() as i32 + steps * KEY_STEP;
+    percent.clamp(0, 100) as f32 / 100.0
 }
 
 /// Устройство, через которое сейчас идет звук.
@@ -163,6 +182,21 @@ impl Output {
                 muted: self.endpoint.GetMute()?.as_bool(),
             })
         }
+    }
+
+    fn change(&self, level: Option<f32>, steps: i32, toggle_mute: bool) -> Result<()> {
+        if let Some(level) = level {
+            self.set(level)?;
+        }
+        if steps != 0 {
+            self.set(stepped(self.read()?.level, steps))?;
+        }
+        if toggle_mute {
+            let muted = self.read()?.muted;
+            // SAFETY: интерфейс живет, пока жив `self`, а пустой контекст события разрешен.
+            unsafe { self.endpoint.SetMute(!muted, ptr::null())? };
+        }
+        Ok(())
     }
 
     fn set(&self, level: f32) -> Result<()> {
@@ -232,5 +266,19 @@ impl IMMNotificationClient_Impl for DeviceListener_Impl {
 
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_move_the_level_by_two_percent_and_stop_at_the_limits() {
+        assert_eq!(stepped(0.5, 1), 0.52);
+        assert_eq!(stepped(0.5, -3), 0.44);
+        assert_eq!(stepped(0.4049, 1), 0.42);
+        assert_eq!(stepped(0.99, 1), 1.0);
+        assert_eq!(stepped(0.01, -1), 0.0);
     }
 }

@@ -3,6 +3,8 @@
 use eframe::egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
 use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
+use crate::animation::Focus;
+
 use super::{Action, Frame, cover, format_time, icons, text, track_bar};
 
 pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
@@ -153,57 +155,102 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, area: Rect) -> O
     command.map(Action::Command)
 }
 
+/// На сколько каждый из двух ползунков громкости отодвинут от середины строки.
+const VOLUME_SHIFT: f32 = 15.0;
+/// Насколько дальше середины ползунок громкости отвечает на мышь. К соседу это место доходит до
+/// середины строки, чтобы между ползунками не было мертвой полосы.
+const VOLUME_HIT: f32 = 11.0;
+
 /// Нота это громкость выбранного источника, динамик это общая громкость системы.
 fn volumes(ui: &Ui, frame: &Frame<'_>, area: Rect) -> Option<Action> {
     let session = frame.state.active_session();
     let source = session.and_then(|s| Some((&s.id, s.volume?)));
     let system = frame.state.volume();
     // Два ползунка стоят друг над другом, а один по центру строки с кнопками.
-    let shift = if source.is_some() && system.is_some() {
-        11.0
-    } else {
-        0.0
-    };
-    let source = source.and_then(|(id, volume)| {
-        let level = slider(
-            ui,
-            frame,
-            area,
-            "source_volume",
-            -shift,
-            volume,
-            icons::note,
-        )?;
-        Some(Command::SetSourceVolume(id.clone(), level))
-    });
-    let system = system.and_then(|volume| {
-        let level = slider(ui, frame, area, "volume", shift, volume, icons::speaker)?;
-        Some(Command::SetVolume(level))
-    });
-    source.or(system).map(Action::Command)
+    let both = source.is_some() && system.is_some();
+    let shift = if both { VOLUME_SHIFT } else { 0.0 };
+
+    let id = ui.scope_id().with("volume_focus");
+    let mut focus = ui
+        .data(|data| data.get_temp::<Focus>(id))
+        .unwrap_or_else(Focus::new);
+    let [source_scale, system_scale] = focus.scales();
+    let mut active = None;
+    let mut command = None;
+
+    if let Some((id, volume)) = source {
+        let row = VolumeRow {
+            name: "source_volume",
+            icon: icons::note,
+            shift: -shift,
+            scale: source_scale,
+        };
+        let output = row.show(ui, frame, area, volume);
+        if output.active {
+            active = Some(0);
+        }
+        command = output
+            .dragged
+            .or(output.released)
+            .map(|level| Command::SetSourceVolume(id.clone(), level));
+    }
+    if let Some(volume) = system {
+        let row = VolumeRow {
+            name: "volume",
+            icon: icons::speaker,
+            shift,
+            scale: system_scale,
+        };
+        let output = row.show(ui, frame, area, volume);
+        if output.active {
+            active = Some(1);
+        }
+        command = command.or(output.dragged.or(output.released).map(Command::SetVolume));
+    }
+
+    focus.step(active, ui.input(|input| input.stable_dt), frame.animation);
+    if !focus.settled() {
+        ui.request_repaint();
+    }
+    ui.data_mut(|data| data.insert_temp(id, focus));
+    command.map(Action::Command)
 }
 
-/// Возвращает новый уровень, если ползунок двигают.
-fn slider(
-    ui: &Ui,
-    frame: &Frame<'_>,
-    area: Rect,
-    name: &str,
-    shift: f32,
-    volume: Volume,
+struct VolumeRow {
+    name: &'static str,
     icon: fn(&Painter, Rect, Color32),
-) -> Option<f32> {
-    let s = frame.scale;
-    let y = area.top() + (96.0 + shift) * s;
-    let place = Rect::from_center_size(pos2(area.left() + 200.0 * s, y), vec2(14.0, 14.0) * s);
-    icon(ui.painter(), place, frame.palette.text_muted);
-    let bar = Rect::from_min_max(
-        pos2(area.left() + 218.0 * s, y - 3.0 * s),
-        pos2(area.right(), y + 3.0 * s),
-    );
-    let level = if volume.muted { 0.0 } else { volume.level };
-    let output = track_bar::show(ui, name, bar, level, true, frame.palette);
-    output.dragged.or(output.released)
+    /// Сдвиг вниз от середины строки с кнопками.
+    shift: f32,
+    /// Во сколько раз ползунок толще обычного.
+    scale: f32,
+}
+
+impl VolumeRow {
+    fn show(&self, ui: &Ui, frame: &Frame<'_>, area: Rect, volume: Volume) -> track_bar::Output {
+        let s = frame.scale;
+        let middle = area.top() + 96.0 * s;
+        let y = middle + self.shift * s;
+        // Значок меняется вчетверо слабее дорожки, иначе он выглядел бы огромным.
+        let side = 14.0 * s * (1.0 + (self.scale - 1.0) * 0.25);
+        let place = Rect::from_center_size(pos2(area.left() + 200.0 * s, y), vec2(side, side));
+        (self.icon)(ui.painter(), place, frame.palette.text_muted);
+
+        let half = 3.0 * s * self.scale;
+        let bar = Rect::from_min_max(
+            pos2(area.left() + 218.0 * s, y - half),
+            pos2(area.right(), y + half),
+        );
+        // Не зависит от толщины, иначе ползунок уменьшался бы и убегал из под мыши.
+        let far = VOLUME_HIT * s;
+        let top = if self.shift > 0.0 { middle } else { y - far };
+        let bottom = if self.shift < 0.0 { middle } else { y + far };
+        let hit = Rect::from_min_max(
+            pos2(area.left() + 190.0 * s, top),
+            pos2(area.right(), bottom),
+        );
+        let level = if volume.muted { 0.0 } else { volume.level };
+        track_bar::show_with_hit(ui, self.name, bar, hit, level, true, frame.palette)
+    }
 }
 
 fn sources(ui: &Ui, frame: &Frame<'_>, active: &MediaSession, area: Rect) -> Option<Action> {

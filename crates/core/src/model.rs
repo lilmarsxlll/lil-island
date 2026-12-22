@@ -137,6 +137,8 @@ pub struct Notification {
 pub enum Event {
     Media(MediaSnapshot),
     Volume(Volume),
+    /// Нажали клавишу громкости. Уровень надо показать, даже если он уже на пределе.
+    VolumeKey,
     Notification(Notification),
 }
 
@@ -151,4 +153,6 @@ pub enum Command {
     SetVolume(f32),
     /// Громкость одного источника.
     SetSourceVolume(SourceId, f32),
+    /// Забирать ли клавиши громкости у системы. Пока они у нас, ее индикатор не появляется.
+    CatchVolumeKeys(bool),
 }

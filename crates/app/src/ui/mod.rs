@@ -57,6 +57,8 @@ pub struct Frame<'a> {
     pub cover: Option<TextureId>,
     pub clock: String,
     pub now: Instant,
+    /// Длительность анимации размера в секундах.
+    pub animation: f32,
 }
 
 /// `content` это место под содержимое, `visible` это видимая сейчас часть островка, `opacity` это

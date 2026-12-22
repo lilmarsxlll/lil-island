@@ -18,6 +18,7 @@ pub(crate) mod monitors;
 mod notifications;
 mod source_name;
 mod volume;
+mod volume_keys;
 
 pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     let (media, media_inbox) = channel();
@@ -34,6 +35,8 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     start("volume", move || {
         volume::run(&volume_emitter, volume_outbox, &volume_inbox, &volume_media)
     });
+    let keys = volume.clone();
+    start("volume_keys", move || volume_keys::run(keys));
     start("notifications", move || notifications::run(&emitter));
 
     thread::spawn(move || {
@@ -42,6 +45,10 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
                 Command::SetVolume(level) => volume.send(volume::Message::Set(level)).is_ok(),
                 Command::SetSourceVolume(id, level) => {
                     volume.send(volume::Message::SetSource(id, level)).is_ok()
+                }
+                Command::CatchVolumeKeys(catch) => {
+                    volume_keys::catch(catch);
+                    true
                 }
                 _ => media.send(media::Message::Command(command)).is_ok(),
             };

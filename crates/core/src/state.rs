@@ -58,16 +58,24 @@ impl IslandState {
                 // Первое значение приходит при старте, это не действие пользователя.
                 let changed = self.volume.is_some_and(|old| old != volume);
                 self.volume = Some(volume);
-                if changed && !self.hovered {
-                    self.volume_until = Some(now + self.volume_for);
+                if changed {
+                    self.show_volume(now);
                 }
             }
+            Event::VolumeKey => self.show_volume(now),
             Event::Notification(notification) => {
                 self.notifications.push_back(notification);
                 if self.notification_until.is_none() {
                     self.notification_until = Some(now + self.notification_for);
                 }
             }
+        }
+    }
+
+    fn show_volume(&mut self, now: Instant) {
+        // В раскрытом островке ползунок и так виден.
+        if !self.hovered {
+            self.volume_until = Some(now + self.volume_for);
         }
     }
 
@@ -200,6 +208,23 @@ mod tests {
         state.apply(volume(0.6), now);
         assert_eq!(state.view(), View::Volume);
         state.tick(now + Duration::from_millis(1000));
+        assert_eq!(state.view(), View::Clock);
+    }
+
+    #[test]
+    fn volume_key_shows_the_level_even_at_the_limit() {
+        let now = Instant::now();
+        let mut state = state();
+        state.apply(volume(1.0), now);
+        state.apply(volume(1.0), now);
+        assert_eq!(state.view(), View::Clock);
+        state.apply(Event::VolumeKey, now);
+        assert_eq!(state.view(), View::Volume);
+
+        state.tick(now + Duration::from_secs(1));
+        state.set_hovered(true);
+        state.apply(Event::VolumeKey, now + Duration::from_secs(1));
+        state.set_hovered(false);
         assert_eq!(state.view(), View::Clock);
     }
 

@@ -8,6 +8,8 @@ const SECONDS_PER_STEP: f32 = 0.025;
 /// Какую долю этого времени меняется содержимое. Меньше единицы, чтобы новое появилось раньше,
 /// чем островок остановится: конец у движения очень медленный.
 const FADE_SHARE: f32 = 0.6;
+/// То же самое для ползунка громкости под мышью: он маленький и должен отвечать быстрее островка.
+const FOCUS_SHARE: f32 = 0.6;
 /// После простоя egui может сообщить большой шаг, и анимация пропустила бы начало.
 const MAX_STEP: f32 = 0.1;
 
@@ -18,6 +20,7 @@ pub fn seconds(smoothness: u8) -> f32 {
 
 /// Размер, который едет к цели без рывков и перелета. Если цель сменить на ходу, скорость
 /// сохраняется.
+#[derive(Clone)]
 pub struct Glide {
     pub value: Vec2,
     pub target: Vec2,
@@ -57,6 +60,40 @@ impl Glide {
         }
         self.value = self.target;
         self.velocity = Vec2::ZERO;
+    }
+}
+
+/// Толщина двух ползунков громкости в процентах от обычной: тот, что под мышью, растет, а
+/// соседний уменьшается.
+#[derive(Clone)]
+pub struct Focus(Glide);
+
+impl Focus {
+    const NORMAL: f32 = 100.0;
+    const GROWN: f32 = 200.0;
+    const SHRUNK: f32 = 60.0;
+
+    pub fn new() -> Self {
+        Self(Glide::new(Vec2::splat(Self::NORMAL)))
+    }
+
+    /// `active` это номер ползунка под мышью, `seconds` это длительность анимации размера.
+    pub fn step(&mut self, active: Option<usize>, dt: f32, seconds: f32) {
+        self.0.target = match active {
+            None => Vec2::splat(Self::NORMAL),
+            Some(0) => Vec2::new(Self::GROWN, Self::SHRUNK),
+            Some(_) => Vec2::new(Self::SHRUNK, Self::GROWN),
+        };
+        self.0.step(dt, seconds * FOCUS_SHARE);
+    }
+
+    pub fn settled(&self) -> bool {
+        self.0.settled()
+    }
+
+    /// Во сколько раз каждый ползунок толще обычного.
+    pub fn scales(&self) -> [f32; 2] {
+        (self.0.value / Self::NORMAL).into()
     }
 }
 
@@ -151,6 +188,25 @@ mod tests {
         let mut fade = Fade::new(View::Clock);
         fade.step(View::Media, 0.0, seconds(0));
         assert!(fade.settled() && fade.previous().is_none());
+    }
+
+    #[test]
+    fn slider_under_the_cursor_grows_and_the_other_one_shrinks() {
+        let mut focus = Focus::new();
+        let mut run = |active, time: f32, smoothness| {
+            for _ in 0..(time * 60.0).round() as usize {
+                focus.step(active, 1.0 / 60.0, seconds(smoothness));
+            }
+            (focus.scales(), focus.settled())
+        };
+        let ([first, second], settled) = run(Some(0), 0.1, 20);
+        assert!(first > 1.0 && first < 2.0 && second < 1.0 && second > 0.6);
+        assert!(!settled);
+        assert_eq!(run(Some(0), 1.0, 20), ([2.0, 0.6], true));
+        // Плавность из настроек: 50 медленнее, 0 сразу.
+        assert!(!run(Some(1), 0.5, 50).1);
+        assert_eq!(run(Some(1), 1.0 / 60.0, 0), ([0.6, 2.0], true));
+        assert_eq!(run(None, 1.0 / 60.0, 0), ([1.0, 1.0], true));
     }
 
     #[test]

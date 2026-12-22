@@ -50,6 +50,8 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
                 volume.level = level.clamp(0.0, 1.0);
                 Event::Volume(volume)
             }
+            // Клавиши громкости остаются у системы: выдуманную громкость ими не меняют.
+            Ok(Command::CatchVolumeKeys(_)) => continue,
             Ok(command) => {
                 control(&mut sessions, command);
                 snapshot(&sessions)
@@ -150,7 +152,7 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         | Command::Seek(id, _)
         | Command::SetFavorite(id, _)
         | Command::SetSourceVolume(id, _) => id,
-        Command::SetVolume(_) => return,
+        Command::SetVolume(_) | Command::CatchVolumeKeys(_) => return,
     };
     let Some(session) = sessions.iter_mut().find(|s| &s.id == id) else {
         return;
@@ -178,6 +180,6 @@ fn control(sessions: &mut [MediaSession], command: Command) {
                 muted: false,
             });
         }
-        Command::SetVolume(_) => {}
+        Command::SetVolume(_) | Command::CatchVolumeKeys(_) => {}
     }
 }

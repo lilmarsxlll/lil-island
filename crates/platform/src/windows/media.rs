@@ -207,7 +207,10 @@ impl Sources {
             | Command::Next(id)
             | Command::Previous(id)
             | Command::Seek(id, _) => id.clone(),
-            Command::SetFavorite(..) | Command::SetVolume(_) | Command::SetSourceVolume(..) => {
+            Command::SetFavorite(..)
+            | Command::SetVolume(_)
+            | Command::SetSourceVolume(..)
+            | Command::CatchVolumeKeys(_) => {
                 tracing::warn!(?command, "медиа не умеет эту команду");
                 return;
             }
@@ -402,7 +405,10 @@ impl Source {
                 self.media.set_position(*position, Instant::now());
                 operation
             }
-            Command::SetFavorite(..) | Command::SetVolume(_) | Command::SetSourceVolume(..) => {
+            Command::SetFavorite(..)
+            | Command::SetVolume(_)
+            | Command::SetSourceVolume(..)
+            | Command::CatchVolumeKeys(_) => {
                 return Ok(());
             }
         };

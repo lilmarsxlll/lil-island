@@ -9,7 +9,7 @@ use eframe::egui::{
     ColorImage, Context, CornerRadius, CursorIcon, PointerButton, Pos2, Rect, Sense, TextureFilter,
     TextureHandle, TextureId, TextureOptions, Ui, Vec2, ViewportCommand, Visuals, pos2,
 };
-use island_core::{Config, Cover, IslandState, PlaybackStatus, View};
+use island_core::{Command, Config, Cover, IslandState, PlaybackStatus, View};
 use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
 
@@ -199,15 +199,13 @@ impl App {
             match event {
                 TrayEvent::Toggle => {
                     self.visible = !self.visible;
-                    tray.set_island_visible(self.visible);
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
+                    show_island(ctx, tray, &self.platform, self.visible);
                 }
                 TrayEvent::Size | TrayEvent::Animation | TrayEvent::Color => {
                     // Размер, анимации и цвет подбирают на глаз, поэтому островок должен быть виден.
                     if !self.visible {
                         self.visible = true;
-                        tray.set_island_visible(true);
-                        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                        show_island(ctx, tray, &self.platform, true);
                     }
                     let (was_open, id) = match event {
                         TrayEvent::Size => (
@@ -417,6 +415,7 @@ impl eframe::App for App {
                 .format(&self.config.behavior.clock_format)
                 .to_string(),
             now,
+            animation: seconds,
         };
         // Содержимое сразу стоит на итоговом месте, а островок, меняя размер, его открывает или
         // закрывает.
@@ -439,6 +438,19 @@ impl eframe::App for App {
         self.show_animation_window(&ctx);
         self.show_color_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
+    }
+}
+
+fn show_island(ctx: &Context, tray: &Tray, platform: &Platform, visible: bool) {
+    tray.set_island_visible(visible);
+    ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+    // Скрытый островок громкость не покажет, пусть это делает система.
+    if platform
+        .commands
+        .send(Command::CatchVolumeKeys(visible))
+        .is_err()
+    {
+        tracing::error!("платформа не принимает команды");
     }
 }
 
