@@ -2,6 +2,17 @@
 
 use eframe::egui::{Color32, Painter, Rect, Shape, Stroke, pos2, vec2};
 
+use super::shadow;
+
+pub type Icon = fn(&Painter, Rect, Color32);
+
+pub fn with_shadow(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
+    shadow::under(painter, color, rect.height(), |painter, shift| {
+        icon(painter, rect.translate(shift), Color32::BLACK);
+    });
+    icon(painter, rect, color);
+}
+
 fn polygon(painter: &Painter, rect: Rect, points: &[[f32; 2]], color: Color32) {
     let points = points
         .iter()

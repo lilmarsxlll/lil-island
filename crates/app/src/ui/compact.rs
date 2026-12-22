@@ -31,7 +31,12 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     } else {
         // На паузе обложка темнеет, поверх нее значок.
         cover(ui, frame, place, 7.0 * s, Color32::from_gray(110));
-        icons::pause(painter, place.shrink(7.0 * s), frame.palette.text);
+        icons::with_shadow(
+            painter,
+            icons::pause,
+            place.shrink(7.0 * s),
+            frame.palette.text,
+        );
     }
 
     let clock = text(
@@ -81,7 +86,7 @@ pub fn volume(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     let y = rect.center().y;
 
     let icon = Rect::from_center_size(pos2(rect.left() + 22.0 * s, y), vec2(14.0, 14.0) * s);
-    icons::speaker(ui.painter(), icon, frame.palette.text);
+    icons::with_shadow(ui.painter(), icons::speaker, icon, frame.palette.text);
     let bar = Rect::from_min_max(
         pos2(rect.left() + 40.0 * s, y - 3.0 * s),
         pos2(rect.right() - 56.0 * s, y + 3.0 * s),

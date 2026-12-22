@@ -2,7 +2,7 @@
 
 use eframe::egui::{CornerRadius, Painter, Rect, Sense, Ui, epaint::RectShape, pos2, vec2};
 
-use super::Palette;
+use super::{Palette, shadow};
 
 pub struct Output {
     /// Мышь над ползунком или тянет его.
@@ -67,6 +67,7 @@ pub fn paint(painter: &Painter, rect: Rect, value: f32, palette: &Palette) {
     let fill = |rect, color| {
         painter.add(RectShape::filled(rect, radius, color).with_round_to_pixels(false));
     };
+    shadow::rect(painter, rect, radius, rect.height(), rect.height() / 6.0);
     fill(rect, palette.surface);
     let right = rect.left() + rect.width() * value.clamp(0.0, 1.0);
     let filled = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));

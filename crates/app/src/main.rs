@@ -14,6 +14,12 @@ mod tray_icon;
 mod ui;
 
 fn main() -> Result<()> {
+    // У программы нет консоли: без этого окна неудачный запуск выглядел бы так, будто щелчок не
+    // сработал.
+    run().inspect_err(|error| island_platform::show_error(&format!("{error:#}")))
+}
+
+fn run() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

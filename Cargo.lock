@@ -766,6 +766,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "embed-manifest"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba92c8f4591bf29f89716b45e5f5f56577adbb81426e5620c6e994da7c88bb7a"
+
+[[package]]
 name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1338,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "island-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "serde",
  "toml",
@@ -1346,7 +1352,7 @@ dependencies = [
 
 [[package]]
 name = "island-platform"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "image",
  "island-core",
@@ -1540,12 +1546,13 @@ dependencies = [
 
 [[package]]
 name = "lil-island"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "anyhow",
  "chrono",
  "directories",
  "eframe",
+ "embed-manifest",
  "island-core",
  "island-platform",
  "toml_edit",

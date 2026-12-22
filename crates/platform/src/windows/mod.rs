@@ -6,7 +6,8 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
-use ::windows::core::{Result, init_mta};
+use ::windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use ::windows::core::{HSTRING, Result, init_mta, w};
 use island_core::Command;
 
 use crate::{Emitter, favorites};
@@ -78,6 +79,18 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
             }
         }
     });
+}
+
+pub(crate) fn show_error(text: &str) {
+    // SAFETY: обе строки живут дольше вызова.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("lil-island"),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 fn start(name: &'static str, run: impl FnOnce() -> Result<()> + Send + 'static) {

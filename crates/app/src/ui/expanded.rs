@@ -1,11 +1,12 @@
 //! Развернутый вид: трек, таймлайн, управление, громкость, выбор источника.
 
-use eframe::egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
 use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
 use crate::animation::Focus;
 
-use super::{Action, Frame, cover, format_time, icons, text, track_bar};
+use super::icons::Icon;
+use super::{Action, Frame, cover, format_time, icons, shadow, text, text_with_shadow, track_bar};
 
 pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
     let s = frame.scale;
@@ -218,7 +219,7 @@ fn volumes(ui: &Ui, frame: &Frame<'_>, area: Rect) -> Option<Action> {
 
 struct VolumeRow {
     name: &'static str,
-    icon: fn(&Painter, Rect, Color32),
+    icon: Icon,
     /// Сдвиг вниз от середины строки с кнопками.
     shift: f32,
     /// Во сколько раз ползунок толще обычного.
@@ -233,7 +234,7 @@ impl VolumeRow {
         // Значок меняется вчетверо слабее дорожки, иначе он выглядел бы огромным.
         let side = 14.0 * s * (1.0 + (self.scale - 1.0) * 0.25);
         let place = Rect::from_center_size(pos2(area.left() + 200.0 * s, y), vec2(side, side));
-        (self.icon)(ui.painter(), place, frame.palette.text_muted);
+        icons::with_shadow(ui.painter(), self.icon, place, frame.palette.text_muted);
 
         let half = 3.0 * s * self.scale;
         let bar = Rect::from_min_max(
@@ -266,7 +267,8 @@ fn sources(ui: &Ui, frame: &Frame<'_>, active: &MediaSession, area: Rect) -> Opt
         } else {
             (frame.palette.surface, frame.palette.text)
         };
-        let font = FontId::proportional(12.0 * s);
+        let size = 12.0 * s;
+        let font = FontId::proportional(size);
         let galley = ui
             .painter()
             .layout_no_wrap(session.source_name.clone(), font, color);
@@ -278,10 +280,11 @@ fn sources(ui: &Ui, frame: &Frame<'_>, active: &MediaSession, area: Rect) -> Opt
         if chip.right() > area.right() {
             break;
         }
-        ui.painter()
-            .rect_filled(chip, CornerRadius::same((height / 2.0) as u8), background);
-        ui.painter()
-            .galley(chip.center() - galley.size() / 2.0, galley, color);
+        let radius = CornerRadius::same((height / 2.0) as u8);
+        shadow::rect(ui.painter(), chip, radius, 6.0 * s, s);
+        ui.painter().rect_filled(chip, radius, background);
+        let position = chip.center() - galley.size() / 2.0;
+        text_with_shadow(ui.painter(), position, &galley, size, color);
         let response = ui.interact(chip, ui.scope_id().with(&session.id), Sense::click());
         if response.clicked() && !is_active {
             action = Some(Action::Pin(session.id.clone()));
@@ -291,14 +294,7 @@ fn sources(ui: &Ui, frame: &Frame<'_>, active: &MediaSession, area: Rect) -> Opt
     action
 }
 
-fn button(
-    ui: &Ui,
-    name: &str,
-    rect: Rect,
-    color: Color32,
-    enabled: bool,
-    icon: fn(&Painter, Rect, Color32),
-) -> bool {
+fn button(ui: &Ui, name: &str, rect: Rect, color: Color32, enabled: bool, icon: Icon) -> bool {
     let sense = if enabled {
         Sense::click()
     } else {
@@ -310,6 +306,6 @@ fn button(
         (true, false) => 0.85,
         (true, true) => 1.0,
     };
-    icon(ui.painter(), rect, color.gamma_multiply(opacity));
+    icons::with_shadow(ui.painter(), icon, rect, color.gamma_multiply(opacity));
     response.clicked()
 }

@@ -25,7 +25,7 @@ pub fn id() -> ViewportId {
 pub fn show(ctx: &Context, account: &Account) -> Output {
     let builder = ViewportBuilder::default()
         .with_title(TITLE)
-        .with_inner_size([400.0, 176.0])
+        .with_inner_size([416.0, 176.0])
         .with_resizable(false)
         .with_maximize_button(false)
         .with_always_on_top();

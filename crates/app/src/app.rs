@@ -26,6 +26,10 @@ const ANIMATION_SLIDER: Slider = Slider {
     range: 0.0..=50.0,
 };
 
+/// Тень островка целиком помещается в прозрачные поля окна, см. `placement::PADDING`.
+const SHADOW_BLUR: f32 = 18.0;
+const SHADOW_SHIFT: f32 = 2.0;
+
 pub struct App {
     config: Config,
     palette: Palette,
@@ -58,6 +62,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, backend: Backend) -> Self {
+        ui::install_font(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let platform = island_platform::spawn(backend, move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
@@ -418,14 +423,14 @@ impl eframe::App for App {
         let radius = (self.config.size.corner_radius * self.config.size.scale)
             .min(island.height() / 2.0)
             .min(127.0);
-        ui.painter().rect_filled(
-            island,
-            CornerRadius::same(radius as u8),
-            // Только заливка: этим же цветом написан текст на выбранном источнике.
-            self.palette
-                .background
-                .gamma_multiply(1.0 - f32::from(self.config.colors.transparency) / 100.0),
-        );
+        let radius = CornerRadius::same(radius as u8);
+        let opacity = 1.0 - f32::from(self.config.colors.transparency) / 100.0;
+        // Сквозь прозрачный островок просвечивала бы и его тень, поэтому они бледнеют вместе.
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(opacity);
+        ui::shadow::rect(&painter, island, radius, SHADOW_BLUR, SHADOW_SHIFT);
+        // Только заливка: этим же цветом написан текст на выбранном источнике.
+        painter.rect_filled(island, radius, self.palette.background);
 
         let cover = self.cover_texture(&ctx);
         let frame = ui::Frame {

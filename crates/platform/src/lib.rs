@@ -86,6 +86,15 @@ pub fn spawn(backend: Backend, wake: impl Fn() + Send + Sync + 'static) -> Platf
     Platform { events, commands }
 }
 
+/// Показывает ошибку, из-за которой программа не запустилась, и ждет, пока окно закроют. Там, где
+/// программу запускают из терминала, ничего не делает.
+pub fn show_error(text: &str) {
+    #[cfg(windows)]
+    windows::show_error(text);
+    #[cfg(not(windows))]
+    let _ = text;
+}
+
 /// Мониторы, основной идет первым. Пустой список значит, что ОС их не сообщает.
 pub fn monitors() -> Vec<Monitor> {
     #[cfg(windows)]

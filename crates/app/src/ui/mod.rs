@@ -1,10 +1,11 @@
 //! Отрисовка содержимого островка. Состояние не меняет, а возвращает [`Action`].
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Image, Painter, Pos2, Rect, Sense, TextureId, Ui,
-    UiBuilder, epaint::text::TextWrapping, vec2,
+    Align2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Galley,
+    Image, Painter, Pos2, Rect, Sense, TextureId, Ui, UiBuilder, epaint::text::TextWrapping, vec2,
 };
 use island_core::config::{Color, Colors};
 use island_core::{Command, IslandState, SourceId, View};
@@ -14,6 +15,7 @@ pub mod color_window;
 mod compact;
 mod expanded;
 mod icons;
+pub mod shadow;
 pub mod size_window;
 pub mod slider_window;
 mod track_bar;
@@ -47,6 +49,20 @@ impl Palette {
             surface: convert(colors.surface),
         }
     }
+}
+
+/// Ставит шрифт жирнее, чем Ubuntu Light из egui. Знаки, которых в нем нет, берутся из прежних.
+pub fn install_font(ctx: &Context) {
+    const NAME: &str = "Ubuntu-Medium";
+    let data = FontData::from_static(include_bytes!("../../fonts/Ubuntu-Medium.ttf"));
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(NAME.to_owned(), Arc::new(data));
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, NAME.to_owned());
+    ctx.set_fonts(fonts);
 }
 
 /// Все, что нужно для отрисовки одного кадра.
@@ -88,6 +104,7 @@ pub fn show(
 /// Обложка со скругленными углами или нота, если обложки нет.
 fn cover(ui: &Ui, frame: &Frame<'_>, rect: Rect, radius: f32, tint: Color32) {
     let radius = CornerRadius::same(radius as u8);
+    shadow::rect(ui.painter(), rect, radius, 8.0 * frame.scale, frame.scale);
     if let Some(texture) = frame.cover {
         Image::new((texture, rect.size()))
             .corner_radius(radius)
@@ -122,8 +139,21 @@ fn text(
     job.wrap = TextWrapping::truncate_at_width(max_width);
     let galley = painter.layout_job(job);
     let rect = anchor.anchor_size(position, vec2(galley.size().x, galley.size().y));
-    painter.galley(rect.min, galley, color);
+    text_with_shadow(painter, rect.min, &galley, size, color);
     rect
+}
+
+fn text_with_shadow(
+    painter: &Painter,
+    position: Pos2,
+    galley: &Arc<Galley>,
+    size: f32,
+    color: Color32,
+) {
+    shadow::under(painter, color, size, |painter, shift| {
+        painter.galley_with_override_text_color(position + shift, galley.clone(), Color32::BLACK);
+    });
+    painter.galley(position, galley.clone(), color);
 }
 
 /// Кнопка с надписью, `true` при нажатии.
