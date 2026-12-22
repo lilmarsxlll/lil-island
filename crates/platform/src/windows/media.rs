@@ -29,7 +29,7 @@ use windows::Storage::Streams::DataReader;
 use windows::core::{Error, HRESULT, Interface as _, Ref, Result, RuntimeType};
 
 use super::{http, source_name, volume};
-use crate::{Emitter, cover, yandex};
+use crate::{Emitter, cover, favorites, yandex};
 
 /// Сколько ждать ответа источника.
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -55,6 +55,8 @@ pub(super) enum Message {
     SeekRejected(SourceId),
     /// Громкость источников от модуля volume.
     Volumes(Vec<(SourceId, Option<Volume>)>),
+    /// Состояние сердечка для этого трека от модуля favorites.
+    Favorite(SourceId, favorites::Track, Option<bool>),
     Command(Command),
 }
 
@@ -76,6 +78,7 @@ pub(super) fn run(
     outbox: Sender<Message>,
     inbox: &Receiver<Message>,
     mixer: Sender<volume::Message>,
+    likes: Sender<favorites::Message>,
 ) -> Result<()> {
     let manager = wait(SessionManager::RequestAsync()?)?;
     manager.SessionsChanged(&notify(&outbox, || Message::Sessions))?;
@@ -85,19 +88,23 @@ pub(super) fn run(
         manager,
         outbox,
         mixer,
+        likes,
         list: Vec::new(),
     };
     sources.reload()?;
+    sources.report_tracks();
     while emitter.emit(sources.snapshot()) {
         // Канал не закроется: один отправитель хранится в `sources`.
         let Ok(first) = inbox.recv() else { break };
         // При смене трека события идут пачкой, повторы читать незачем.
         let mut batch = vec![first];
         for message in inbox.try_iter() {
-            // У громкости важен порядок: последнее значение могло уже встречаться раньше.
-            if matches!(message, Message::Command(_) | Message::Volumes(_))
-                || !batch.contains(&message)
-            {
+            // Здесь важен порядок: последнее значение могло уже встречаться раньше.
+            let ordered = matches!(
+                message,
+                Message::Command(_) | Message::Volumes(_) | Message::Favorite(..)
+            );
+            if ordered || !batch.contains(&message) {
                 batch.push(message);
             }
         }
@@ -105,6 +112,7 @@ pub(super) fn run(
             tracing::debug!(?message, "медиа");
             sources.handle(message);
         }
+        sources.report_tracks();
     }
     Ok(())
 }
@@ -114,6 +122,8 @@ struct Sources {
     outbox: Sender<Message>,
     /// Кому сообщать, чью громкость отслеживать.
     mixer: Sender<volume::Message>,
+    /// Кто знает про лайки в Яндекс Музыке.
+    likes: Sender<favorites::Message>,
     list: Vec<Source>,
 }
 
@@ -150,8 +160,45 @@ impl Sources {
                     });
                 }
             }
+            Message::Favorite(id, track, liked) => self.update(&id, |source| {
+                // Пока искали, мог заиграть другой трек.
+                if source.track.as_ref() == Some(&track) {
+                    source.media.favorite = liked;
+                }
+                Ok(())
+            }),
             Message::Command(command) => self.execute(command),
         }
+    }
+
+    /// Спрашивает про лайк, когда в Яндекс Музыке заиграл другой трек.
+    fn report_tracks(&mut self) {
+        for source in self.list.iter_mut().filter(|source| source.yandex) {
+            let track = source.current_track();
+            if track == source.track {
+                continue;
+            }
+            source.track = track.clone();
+            source.media.favorite = None;
+            if let Some(track) = track {
+                // Ошибка значит, что лайки не работают. Медиа обойдется без них.
+                let id = source.media.id.clone();
+                let _ = self.likes.send(favorites::Message::Track(id, track));
+            }
+        }
+    }
+
+    fn set_favorite(&mut self, id: &SourceId, liked: bool) {
+        let likes = self.likes.clone();
+        self.update(id, |source| {
+            if let Some(track) = source.track.clone() {
+                // Ответ придет не сразу, а сердечко должно отозваться на нажатие.
+                source.media.favorite = Some(liked);
+                let id = source.media.id.clone();
+                let _ = likes.send(favorites::Message::Set(id, track, liked));
+            }
+            Ok(())
+        });
     }
 
     fn reload(&mut self) -> Result<()> {
@@ -207,10 +254,12 @@ impl Sources {
             | Command::Next(id)
             | Command::Previous(id)
             | Command::Seek(id, _) => id.clone(),
-            Command::SetFavorite(..)
-            | Command::SetVolume(_)
+            Command::SetFavorite(id, liked) => return self.set_favorite(id, *liked),
+            Command::SetVolume(_)
             | Command::SetSourceVolume(..)
-            | Command::CatchVolumeKeys(_) => {
+            | Command::CatchVolumeKeys(_)
+            | Command::SignIn
+            | Command::SignOut => {
                 tracing::warn!(?command, "медиа не умеет эту команду");
                 return;
             }
@@ -239,8 +288,11 @@ struct Source {
     media: MediaSession,
     /// Последнее, что источник сам сообщил о позиции.
     timeline: Option<Timeline>,
-    /// Обложку, которой нет у плеера, можно найти в каталоге Яндекс Музыки.
+    /// Это Яндекс Музыка: в ее каталоге есть обложка, если плеер ее не отдал, и ей можно ставить
+    /// лайки.
     yandex: bool,
+    /// Трек, про лайк которого уже спросили.
+    track: Option<favorites::Track>,
     /// Последний запрос описания. Ответы на прежние запросы устарели.
     request: u64,
     properties_token: i64,
@@ -270,15 +322,16 @@ impl Source {
             Message::Timeline(handler_id.clone())
         }))?;
 
-        let (media, timeline) = match &known {
-            Some(known) => (known.media.clone(), known.timeline),
-            None => (blank(id, source_name::resolve(app_id)), None),
+        let (media, timeline, track) = match &known {
+            Some(known) => (known.media.clone(), known.timeline, known.track.clone()),
+            None => (blank(id, source_name::resolve(app_id)), None, None),
         };
         let mut source = Self {
             session,
             yandex: yandex::is_source(app_id, &media.source_name),
             media,
             timeline,
+            track,
             request: 0,
             properties_token,
             playback_token,
@@ -293,6 +346,15 @@ impl Source {
         source.request_details(outbox.clone());
         tracing::info!(app_id, name = source.media.source_name, "источник");
         Ok(source)
+    }
+
+    /// `None`, пока плеер не сообщил название.
+    fn current_track(&self) -> Option<favorites::Track> {
+        (!self.media.title.is_empty()).then(|| favorites::Track {
+            title: self.media.title.clone(),
+            artist: self.media.artist.clone(),
+            seconds: self.media.duration.map(|duration| duration.as_secs()),
+        })
     }
 
     fn request_details(&mut self, outbox: Sender<Message>) {
@@ -408,7 +470,9 @@ impl Source {
             Command::SetFavorite(..)
             | Command::SetVolume(_)
             | Command::SetSourceVolume(..)
-            | Command::CatchVolumeKeys(_) => {
+            | Command::CatchVolumeKeys(_)
+            | Command::SignIn
+            | Command::SignOut => {
                 return Ok(());
             }
         };

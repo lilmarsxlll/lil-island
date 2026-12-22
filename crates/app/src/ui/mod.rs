@@ -3,12 +3,13 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Image, Painter, Pos2, Rect, TextureId, Ui, UiBuilder,
-    epaint::text::TextWrapping, vec2,
+    Align2, Color32, CornerRadius, FontId, Image, Painter, Pos2, Rect, Sense, TextureId, Ui,
+    UiBuilder, epaint::text::TextWrapping, vec2,
 };
 use island_core::config::{Color, Colors};
 use island_core::{Command, IslandState, SourceId, View};
 
+pub mod account_window;
 pub mod color_window;
 mod compact;
 mod expanded;
@@ -123,6 +124,30 @@ fn text(
     let rect = anchor.anchor_size(position, vec2(galley.size().x, galley.size().y));
     painter.galley(rect.min, galley, color);
     rect
+}
+
+/// Кнопка с надписью, `true` при нажатии.
+fn chip(ui: &Ui, palette: &Palette, rect: Rect, name: &str, selected: bool) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
+    let (background, color) = if selected {
+        (palette.accent, palette.background)
+    } else if response.hovered() {
+        (palette.surface.gamma_multiply(1.4), palette.text)
+    } else {
+        (palette.surface, palette.text)
+    };
+    let radius = CornerRadius::same((rect.height() / 2.0) as u8);
+    ui.painter().rect_filled(rect, radius, background);
+    text(
+        ui.painter(),
+        rect.center(),
+        Align2::CENTER_CENTER,
+        name,
+        13.0,
+        color,
+        rect.width(),
+    );
+    response.clicked()
 }
 
 fn format_time(time: Duration) -> String {

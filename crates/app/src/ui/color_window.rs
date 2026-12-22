@@ -1,12 +1,12 @@
 //! Окно с цветами островка, открывается из меню трея.
 
 use eframe::egui::{
-    Align2, CentralPanel, Color32, Context, CornerRadius, Frame, Rect, Sense, Ui, ViewportBuilder,
+    Align2, CentralPanel, Color32, Context, CornerRadius, Frame, Rect, Ui, ViewportBuilder,
     ViewportId, pos2, vec2,
 };
 use island_core::config::{Color, Colors, FULL_INTENSITY};
 
-use super::{Palette, text, track_bar};
+use super::{Palette, chip, text, track_bar};
 
 const TITLE: &str = "Цвет";
 const SIZE: [f32; 2] = [460.0, 300.0];
@@ -139,30 +139,6 @@ fn contents(ui: &Ui, palette: &Palette, target: &mut Target, colors: &mut Colors
     );
     preview(ui, place, &Palette::new(colors));
     output
-}
-
-/// Кнопка с надписью, `true` при нажатии.
-fn chip(ui: &Ui, palette: &Palette, rect: Rect, name: &str, selected: bool) -> bool {
-    let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
-    let (background, color) = if selected {
-        (palette.accent, palette.background)
-    } else if response.hovered() {
-        (palette.surface.gamma_multiply(1.4), palette.text)
-    } else {
-        (palette.surface, palette.text)
-    };
-    let radius = CornerRadius::same((rect.height() / 2.0) as u8);
-    ui.painter().rect_filled(rect, radius, background);
-    text(
-        ui.painter(),
-        rect.center(),
-        Align2::CENTER_CENTER,
-        name,
-        13.0,
-        color,
-        rect.width(),
-    );
-    response.clicked()
 }
 
 /// Строка с названием, ползунком и числом. `value` это само число и его максимум.

@@ -10,6 +10,8 @@ mod app_match;
 #[cfg(any(windows, test))]
 mod cover;
 mod demo;
+#[cfg(any(windows, test))]
+mod favorites;
 pub mod tray;
 #[cfg(windows)]
 mod windows;

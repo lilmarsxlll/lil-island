@@ -13,6 +13,7 @@ const QUIT: &str = "quit";
 const SIZE: &str = "size";
 const ANIMATION: &str = "animation";
 const COLOR: &str = "color";
+const ACCOUNT: &str = "account";
 /// После двоеточия идут проценты.
 const TRANSPARENCY: &str = "transparency:";
 /// Шаг выбора прозрачности в меню, в процентах.
@@ -30,6 +31,8 @@ pub enum TrayEvent {
     Animation,
     /// Открыть окно с цветами.
     Color,
+    /// Открыть окно со входом в Яндекс Музыку.
+    Account,
     Quit,
 }
 
@@ -70,6 +73,7 @@ impl Tray {
                 &MenuItem::with_id(SIZE, "Размер островка", true, None),
                 &MenuItem::with_id(ANIMATION, "Анимации", true, None),
                 &MenuItem::with_id(COLOR, "Цвет", true, None),
+                &MenuItem::with_id(ACCOUNT, "Яндекс Музыка", true, None),
             ],
         )?;
         let menu =
@@ -163,6 +167,7 @@ fn menu_event(id: &str) -> Option<TrayEvent> {
         SIZE => Some(TrayEvent::Size),
         ANIMATION => Some(TrayEvent::Animation),
         COLOR => Some(TrayEvent::Color),
+        ACCOUNT => Some(TrayEvent::Account),
         _ => {
             let percent = id.strip_prefix(TRANSPARENCY)?.parse().ok()?;
             Some(TrayEvent::Transparency(percent))

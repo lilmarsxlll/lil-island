@@ -9,8 +9,9 @@ use std::thread;
 use ::windows::core::{Result, init_mta};
 use island_core::Command;
 
-use crate::Emitter;
+use crate::{Emitter, favorites};
 
+mod account;
 mod http;
 mod media;
 mod mixer;
@@ -26,8 +27,26 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     let (volume, volume_inbox) = channel();
     let media_emitter = emitter.clone();
     let mixer = volume.clone();
+    let (likes, likes_inbox) = channel();
+    let media_likes = likes.clone();
     start("media", move || {
-        media::run(&media_emitter, media_outbox, &media_inbox, mixer)
+        media::run(
+            &media_emitter,
+            media_outbox,
+            &media_inbox,
+            mixer,
+            media_likes,
+        )
+    });
+    let likes_emitter = emitter.clone();
+    let likes_media = media.clone();
+    start("favorites", move || {
+        let report = |source, track, liked| {
+            // Ошибка значит, что медиа не работает, показывать сердечко негде.
+            let _ = likes_media.send(media::Message::Favorite(source, track, liked));
+        };
+        favorites::run(account::Windows, &likes_emitter, &likes_inbox, report);
+        Ok(())
     });
     let volume_outbox = volume.clone();
     let volume_emitter = emitter.clone();
@@ -50,6 +69,8 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
                     volume_keys::catch(catch);
                     true
                 }
+                Command::SignIn => likes.send(favorites::Message::SignIn).is_ok(),
+                Command::SignOut => likes.send(favorites::Message::SignOut).is_ok(),
                 _ => media.send(media::Message::Command(command)).is_ok(),
             };
             if !sent {

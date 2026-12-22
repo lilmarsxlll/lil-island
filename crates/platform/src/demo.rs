@@ -6,13 +6,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use island_core::{
-    Command, Controls, Cover, Event, MediaSession, MediaSnapshot, Notification, PlaybackStatus,
-    SourceId, Volume,
+    Account, Command, Controls, Cover, Event, MediaSession, MediaSnapshot, Notification,
+    PlaybackStatus, SourceId, Volume,
 };
 
 use crate::Emitter;
 
 const NOTIFICATION_EVERY: Duration = Duration::from_secs(15);
+/// Через сколько выдуманный пользователь "вводит" код для входа.
+const SIGN_IN_AFTER: Duration = Duration::from_secs(5);
 const TRACKS: [(&str, &str, u64); 3] = [
     ("Ночной поезд", "Демо Артист", 214),
     (
@@ -39,12 +41,15 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
     };
     let mut notification_id = 0;
     let mut next_notification = Instant::now() + NOTIFICATION_EVERY;
+    let mut sign_in_at: Option<Instant> = None;
 
+    emitter.emit(Event::Account(Account::SignedIn));
     emitter.emit(Event::Volume(volume));
     emitter.emit(snapshot(&sessions));
 
     loop {
-        let timeout = next_notification.saturating_duration_since(Instant::now());
+        let wake_at = sign_in_at.map_or(next_notification, |at| at.min(next_notification));
+        let timeout = wake_at.saturating_duration_since(Instant::now());
         let event = match commands.recv_timeout(timeout) {
             Ok(Command::SetVolume(level)) => {
                 volume.level = level.clamp(0.0, 1.0);
@@ -52,8 +57,27 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
             }
             // Клавиши громкости остаются у системы: выдуманную громкость ими не меняют.
             Ok(Command::CatchVolumeKeys(_)) => continue,
+            Ok(Command::SignIn) => {
+                sign_in_at = Some(Instant::now() + SIGN_IN_AFTER);
+                Event::Account(Account::Confirming {
+                    code: "demo1234".into(),
+                    url: "https://ya.ru/device".into(),
+                })
+            }
+            Ok(Command::SignOut) => {
+                sign_in_at = None;
+                sessions[0].favorite = None;
+                emitter.emit(Event::Account(Account::SignedOut));
+                snapshot(&sessions)
+            }
             Ok(command) => {
                 control(&mut sessions, command);
+                snapshot(&sessions)
+            }
+            Err(RecvTimeoutError::Timeout) if sign_in_at.is_some_and(|at| Instant::now() >= at) => {
+                sign_in_at = None;
+                sessions[0].favorite = Some(false);
+                emitter.emit(Event::Account(Account::SignedIn));
                 snapshot(&sessions)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -152,7 +176,10 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         | Command::Seek(id, _)
         | Command::SetFavorite(id, _)
         | Command::SetSourceVolume(id, _) => id,
-        Command::SetVolume(_) | Command::CatchVolumeKeys(_) => return,
+        Command::SetVolume(_)
+        | Command::CatchVolumeKeys(_)
+        | Command::SignIn
+        | Command::SignOut => return,
     };
     let Some(session) = sessions.iter_mut().find(|s| &s.id == id) else {
         return;
@@ -180,6 +207,9 @@ fn control(sessions: &mut [MediaSession], command: Command) {
                 muted: false,
             });
         }
-        Command::SetVolume(_) | Command::CatchVolumeKeys(_) => {}
+        Command::SetVolume(_)
+        | Command::CatchVolumeKeys(_)
+        | Command::SignIn
+        | Command::SignOut => {}
     }
 }

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Behavior;
 use crate::model::{
-    Event, MediaSession, MediaSnapshot, Notification, PlaybackStatus, SourceId, Volume,
+    Account, Event, MediaSession, MediaSnapshot, Notification, PlaybackStatus, SourceId, Volume,
 };
 
 /// Что показывает островок. Порядок приоритета описан в [`IslandState::view`].
@@ -31,6 +31,7 @@ pub struct IslandState {
     /// Последнее показанное. Нужно, пока островок плавно его убирает.
     last_notification: Option<Notification>,
     hovered: bool,
+    account: Account,
     volume_for: Duration,
     notification_for: Duration,
 }
@@ -46,6 +47,7 @@ impl IslandState {
             notification_until: None,
             last_notification: None,
             hovered: false,
+            account: Account::default(),
             volume_for: Duration::from_millis(behavior.volume_ms),
             notification_for: Duration::from_millis(behavior.notification_ms),
         }
@@ -63,6 +65,7 @@ impl IslandState {
                 }
             }
             Event::VolumeKey => self.show_volume(now),
+            Event::Account(account) => self.account = account,
             Event::Notification(notification) => {
                 self.notifications.push_back(notification);
                 if self.notification_until.is_none() {
@@ -142,6 +145,10 @@ impl IslandState {
 
     pub fn volume(&self) -> Option<Volume> {
         self.volume
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.account
     }
 
     /// Текущее уведомление, а если они кончились, то последнее показанное.

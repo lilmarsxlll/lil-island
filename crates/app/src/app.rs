@@ -18,7 +18,7 @@ use crate::placement;
 use crate::settings;
 use crate::tray_icon;
 use crate::ui::slider_window::Slider;
-use crate::ui::{self, Action, Palette, color_window, size_window};
+use crate::ui::{self, Action, Palette, account_window, color_window, size_window};
 
 const ANIMATION_SLIDER: Slider = Slider {
     title: "Анимации",
@@ -41,6 +41,8 @@ pub struct App {
     animation_window: bool,
     /// Какой цвет выбран в окне с цветами. `None`, если окно закрыто.
     color_window: Option<color_window::Target>,
+    /// Открыто ли окно со входом в Яндекс Музыку.
+    account_window: bool,
     size: Glide,
     fade: Fade,
     /// Размер окна, который мы запросили последним.
@@ -82,6 +84,7 @@ impl App {
             size_window: false,
             animation_window: false,
             color_window: None,
+            account_window: false,
             fade: Fade::new(View::Clock),
             size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
@@ -201,8 +204,9 @@ impl App {
                     self.visible = !self.visible;
                     show_island(ctx, tray, &self.platform, self.visible);
                 }
-                TrayEvent::Size | TrayEvent::Animation | TrayEvent::Color => {
-                    // Размер, анимации и цвет подбирают на глаз, поэтому островок должен быть виден.
+                TrayEvent::Size | TrayEvent::Animation | TrayEvent::Color | TrayEvent::Account => {
+                    // Размер, анимации и цвет подбирают на глаз, а при скрытом островке остальные
+                    // окна и не рисуются.
                     if !self.visible {
                         self.visible = true;
                         show_island(ctx, tray, &self.platform, true);
@@ -215,6 +219,10 @@ impl App {
                         TrayEvent::Animation => (
                             mem::replace(&mut self.animation_window, true),
                             ANIMATION_SLIDER.id(),
+                        ),
+                        TrayEvent::Account => (
+                            mem::replace(&mut self.account_window, true),
+                            account_window::id(),
                         ),
                         _ => {
                             let was_open = self.color_window.is_some();
@@ -301,6 +309,20 @@ impl App {
             self.color_window = None;
         }
         if output.changed || output.closed {
+            ctx.request_repaint();
+        }
+    }
+
+    fn show_account_window(&mut self, ctx: &Context) {
+        if !self.account_window {
+            return;
+        }
+        let output = account_window::show(ctx, self.state.account());
+        if let Some(command) = output.command {
+            self.handle(Action::Command(command));
+        }
+        if output.closed {
+            self.account_window = false;
             ctx.request_repaint();
         }
     }
@@ -437,6 +459,7 @@ impl eframe::App for App {
         self.show_size_window(&ctx);
         self.show_animation_window(&ctx);
         self.show_color_window(&ctx);
+        self.show_account_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
     }
 }

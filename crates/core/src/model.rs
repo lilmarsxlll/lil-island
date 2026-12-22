@@ -133,12 +133,30 @@ pub struct Notification {
     pub body: String,
 }
 
+/// Вход в Яндекс Музыку. Без него сердечка нет.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Account {
+    #[default]
+    SignedOut,
+    /// Просим у Яндекса код.
+    Connecting,
+    /// Ждем, пока пользователь введет код на странице Яндекса.
+    Confirming {
+        code: String,
+        url: String,
+    },
+    SignedIn,
+    /// Войти не вышло. Внутри объяснение для пользователя.
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Media(MediaSnapshot),
     Volume(Volume),
     /// Нажали клавишу громкости. Уровень надо показать, даже если он уже на пределе.
     VolumeKey,
+    Account(Account),
     Notification(Notification),
 }
 
@@ -155,4 +173,8 @@ pub enum Command {
     SetSourceVolume(SourceId, f32),
     /// Забирать ли клавиши громкости у системы. Пока они у нас, ее индикатор не появляется.
     CatchVolumeKeys(bool),
+    /// Войти в Яндекс Музыку. Если вход уже начат, снова открыть страницу с кодом.
+    SignIn,
+    /// Выйти или отменить начатый вход.
+    SignOut,
 }
