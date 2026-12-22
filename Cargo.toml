@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/platform", "crates/app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -33,6 +33,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tray-icon = { version = "0.28", default-features = false }
 windows = "0.101"
 
 [workspace.lints.clippy]

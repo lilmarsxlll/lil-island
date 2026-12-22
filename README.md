@@ -10,6 +10,8 @@
 
 [lil-island.exe](https://github.com/lilmarsxlll/lil-island/releases/latest/download/lil-island.exe) для Windows, последняя версия. Установка не нужна. Все версии лежат в [Releases](https://github.com/lilmarsxlll/lil-island/releases).
 
+В трее появится желтый значок. Щелчок левой кнопкой скрывает и показывает островок, в меню по правой кнопке есть выход. Windows 11 прячет новые значки под стрелкой `^` рядом с часами, оттуда его можно перетащить на панель.
+
 ## Getting started
 
 ```sh
@@ -45,8 +47,8 @@ cargo run demo
 ## Новый релиз
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 GitHub прогонит тесты, соберет `.exe` и сам создаст релиз. Номер версии в теге каждый раз новый.

@@ -13,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 
 mod app;
 mod placement;
+mod tray_icon;
 mod ui;
 
 fn main() -> Result<()> {

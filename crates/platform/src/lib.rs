@@ -1,4 +1,4 @@
-//! Все, что зависит от ОС. Наружу торчат только события, команды и список мониторов.
+//! Все, что зависит от ОС. Наружу торчат события, команды, список мониторов и значок в трее.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -8,6 +8,7 @@ use island_core::{Command, Event};
 #[cfg(any(windows, test))]
 mod cover;
 mod demo;
+pub mod tray;
 #[cfg(windows)]
 mod windows;
 

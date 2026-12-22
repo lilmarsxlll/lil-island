@@ -9,9 +9,11 @@ use eframe::egui::{
     Vec2, ViewportCommand, Visuals,
 };
 use island_core::{Config, Cover, IslandState, PlaybackStatus, View};
+use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
 
 use crate::placement;
+use crate::tray_icon;
 use crate::ui::{self, Action, Palette};
 
 pub struct App {
@@ -20,6 +22,9 @@ pub struct App {
     state: IslandState,
     platform: Platform,
     monitors: Vec<Monitor>,
+    /// `None`, если трея в системе нет.
+    tray: Option<Tray>,
+    visible: bool,
     size: Spring,
     /// Размер окна, который мы запросили последним.
     window: Vec2,
@@ -33,11 +38,21 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, backend: Backend) -> Self {
         let ctx = cc.egui_ctx.clone();
         let platform = island_platform::spawn(backend, move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        let tray = Tray::new(
+            tray_icon::draw(config.colors.accent),
+            tray_icon::SIDE,
+            move || ctx.request_repaint(),
+        )
+        .inspect_err(|error| tracing::warn!(%error, "значок в трее не создан"))
+        .ok();
         Self {
             palette: Palette::new(&config.colors),
             state: IslandState::new(&config.behavior),
             platform,
             monitors: island_platform::monitors(),
+            tray,
+            visible: true,
             size: Spring::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
             placed: false,
@@ -107,6 +122,20 @@ impl App {
         Some(id)
     }
 
+    fn handle_tray(&mut self, ctx: &Context) {
+        let Some(tray) = &self.tray else { return };
+        while let Ok(event) = tray.events.try_recv() {
+            match event {
+                TrayEvent::Toggle => {
+                    self.visible = !self.visible;
+                    tray.set_island_visible(self.visible);
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(self.visible));
+                }
+                TrayEvent::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            }
+        }
+    }
+
     fn handle(&mut self, action: Action) {
         match action {
             Action::Pin(id) => self.state.pin_source(id),
@@ -147,14 +176,19 @@ impl eframe::App for App {
         [0.0; 4]
     }
 
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    /// Работает и при скрытом окне, поэтому события копиться не будут.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         let now = Instant::now();
-
+        self.handle_tray(ctx);
         while let Ok(event) = self.platform.events.try_recv() {
             self.state.apply(event, now);
         }
         self.state.tick(now);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = Instant::now();
 
         let island = placement::island_rect(ui.max_rect(), self.size.value, &self.config.position);
         let inside = ctx

@@ -8,6 +8,11 @@ publish.workspace = true
 [dependencies]
 island-core.workspace = true
 tracing.workspace = true
+tray-icon.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Значок через D-Bus, без GTK.
+tray-icon = { workspace = true, features = ["ksni"] }
 
 [target.'cfg(windows)'.dependencies]
 image.workspace = true
