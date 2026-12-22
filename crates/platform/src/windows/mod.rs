@@ -1,6 +1,6 @@
 //! Бэкенд Windows. Каждая подсистема живет в своем потоке и падает независимо от других.
 //!
-//! Медиа работает полностью. Громкость и уведомления пока делают один запрос при старте,
+//! Медиа и громкость работают полностью. Уведомления пока делают один запрос при старте,
 //! чтобы проверить доступ к API, остальное в них отмечено как TODO.
 
 use std::sync::mpsc::{Receiver, channel};
@@ -24,15 +24,22 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     start("media", move || {
         media::run(&media_emitter, media_outbox, &media_inbox)
     });
+    let (volume, volume_inbox) = channel();
+    let volume_outbox = volume.clone();
     let volume_emitter = emitter.clone();
-    start("volume", move || volume::run(&volume_emitter));
+    start("volume", move || {
+        volume::run(&volume_emitter, volume_outbox, &volume_inbox)
+    });
     start("notifications", move || notifications::run(&emitter));
 
     thread::spawn(move || {
         for command in commands {
             match command {
-                // TODO: отдавать модулю volume.
-                Command::SetVolume(_) => tracing::warn!(?command, "команда пока не реализована"),
+                Command::SetVolume(level) => {
+                    if volume.send(volume::Message::Set(level)).is_err() {
+                        tracing::warn!("громкость не работает, команда потеряна");
+                    }
+                }
                 _ => {
                     if media.send(media::Message::Command(command)).is_err() {
                         tracing::warn!("медиа не работает, команда потеряна");
