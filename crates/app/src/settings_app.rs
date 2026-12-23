@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::{io, process, thread};
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use eframe::egui::{Context, IconData, Ui, ViewportCommand};
+use eframe::egui::{Context, Ui, ViewportCommand};
 
 use crate::settings_window::{Page, Request, ToWindow, Values, send};
 use crate::tray_icon;
@@ -33,15 +33,10 @@ pub fn run(page: Page) -> Result<()> {
         Page::Color => color_window::window(),
         Page::Account => account_window::window(),
     };
-    let icon = IconData {
-        rgba: tray_icon::draw(&values.colors),
-        width: tray_icon::SIDE,
-        height: tray_icon::SIDE,
-    };
     let options = eframe::NativeOptions {
         viewport: window
             .with_app_id("lil-island")
-            .with_icon(icon)
+            .with_icon(tray_icon::window())
             .with_resizable(false)
             .with_maximize_button(false)
             .with_always_on_top(),

@@ -47,7 +47,8 @@ pub struct Tray {
     transparency: Vec<(u8, CheckMenuItem)>,
     /// `None`, если автозапуска в этой системе нет.
     autostart: Option<CheckMenuItem>,
-    icon: TrayIcon,
+    /// Нужен, только чтобы значок не пропал.
+    _icon: TrayIcon,
 }
 
 impl Tray {
@@ -103,15 +104,8 @@ impl Tray {
             toggle,
             transparency: levels,
             autostart,
-            icon,
+            _icon: icon,
         })
-    }
-
-    /// Картинка в том же виде, что и в [`Tray::new`].
-    pub fn set_icon(&self, rgba: Vec<u8>, side: u32) -> Result<(), Box<dyn std::error::Error>> {
-        self.icon
-            .set_icon(Some(Icon::from_rgba(rgba, side, side)?))?;
-        Ok(())
     }
 
     /// Меняет надпись в меню под текущее состояние.
@@ -133,6 +127,14 @@ impl Tray {
             item.set_checked(on);
         }
     }
+}
+
+/// Сторона значка в трее в пикселях. Картинку этого размера системе не придется сжимать самой.
+pub fn icon_side() -> u32 {
+    #[cfg(windows)]
+    return crate::windows::monitors::tray_icon_side();
+    #[cfg(not(windows))]
+    return 48;
 }
 
 /// Если в файле настроек стоит промежуточное значение, галочки не будет ни у кого.

@@ -6,7 +6,9 @@ use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CXSMICON,
+};
 use windows::core::BOOL;
 
 use crate::Monitor;
@@ -33,6 +35,12 @@ pub(crate) fn cursor() -> Option<(i32, i32)> {
         .inspect_err(|error| tracing::debug!(%error, "положение курсора не прочитано"))
         .ok()?;
     Some((point.x, point.y))
+}
+
+/// Сторона маленьких иконок при масштабе основного монитора.
+pub(crate) fn tray_icon_side() -> u32 {
+    // SAFETY: указателей нет. Ноль значит ошибку, тогда подойдет самая маленькая картинка.
+    unsafe { GetSystemMetrics(SM_CXSMICON) }.unsigned_abs()
 }
 
 unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {

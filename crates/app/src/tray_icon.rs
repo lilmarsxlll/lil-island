@@ -1,36 +1,30 @@
-//! Картинка для трея: островок с обложкой внутри, цвет берется из настроек.
+//! Иконка программы: для трея и для окон. В сам `.exe` ее вшивает `build.rs`.
 
-use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
-use island_core::config::{Color, Colors};
+use eframe::egui::IconData;
+use eframe::icon_data::from_png_bytes;
 
-pub const SIDE: u32 = 32;
-
-/// RGBA без умножения на прозрачность.
-pub fn draw(colors: &Colors) -> Vec<u8> {
-    let Color([r, g, b, _]) = colors.accent.with_intensity(colors.accent_intensity);
-    let island = Rect::from_center_size(pos2(16.0, 16.0), vec2(30.0, 16.0));
-    let cover = pos2(9.0, 16.0);
-    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let point = pos2(x as f32 + 0.5, y as f32 + 0.5);
-            // Обложка это прозрачное отверстие, так значок виден на любом фоне.
-            let alpha = pill(island, point) * (1.0 - circle(cover, 4.0, point));
-            rgba.extend([r, g, b, (alpha * 255.0) as u8]);
-        }
-    }
-    rgba
+macro_rules! icons {
+    ($($side:literal),+) => {
+        [$(($side, include_bytes!(concat!("../icons/", $side, ".png")))),+]
+    };
 }
 
-/// Насколько точка внутри фигуры: 0.0 снаружи, 1.0 внутри, на границе плавно.
-fn circle(center: Pos2, radius: f32, point: Pos2) -> f32 {
-    (radius - center.distance(point) + 0.5).clamp(0.0, 1.0)
+/// Стороны в пикселях и сами картинки, от меньшей к большей. Каждая уменьшена заранее, а на мелких
+/// пальма крупнее, иначе ее не разглядеть.
+const ICONS: [(u32, &[u8]); 9] = icons!(16, 20, 24, 28, 32, 40, 48, 64, 256);
+
+/// Самая маленькая картинка не меньше `side`: уменьшенная выглядит лучше растянутой.
+pub fn with_side(side: u32) -> IconData {
+    let (_, png) = ICONS
+        .into_iter()
+        .find(|(size, _)| *size >= side)
+        .unwrap_or(ICONS[ICONS.len() - 1]);
+    from_png_bytes(png).expect("иконка проверена тестом")
 }
 
-fn pill(rect: Rect, point: Pos2) -> f32 {
-    let radius = rect.height() / 2.0;
-    let axis = rect.shrink2(Vec2::splat(radius));
-    circle(axis.clamp(point), radius, point)
+/// Для заголовка окна, панели задач и Alt+Tab.
+pub fn window() -> IconData {
+    with_side(64)
 }
 
 #[cfg(test)]
@@ -38,15 +32,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_has_a_body_a_hole_and_transparent_corners() {
-        let rgba = draw(&Colors {
-            accent: Color([1, 2, 3, 0xff]),
-            ..Colors::default()
-        });
-        let pixel = |x: usize, y: usize| &rgba[(y * SIDE as usize + x) * 4..][..4];
-        assert_eq!(rgba.len(), (SIDE * SIDE * 4) as usize);
-        assert_eq!(pixel(20, 16), [1, 2, 3, 0xff]);
-        assert_eq!(pixel(8, 15)[3], 0);
-        assert_eq!(pixel(0, 0)[3], 0);
+    fn every_icon_has_its_size_and_transparent_corners() {
+        for (side, _) in ICONS {
+            let icon = with_side(side);
+            assert_eq!((icon.width, icon.height), (side, side));
+            assert_eq!(icon.rgba.len(), (side * side * 4) as usize);
+            assert!(icon.rgba[3] < 128, "{side}");
+            let middle = ((side / 2 * side + side / 2) * 4 + 3) as usize;
+            assert_eq!(icon.rgba[middle], 0xff, "{side}");
+        }
+    }
+
+    #[test]
+    fn missing_size_takes_the_next_bigger_one() {
+        assert_eq!(with_side(17).width, 20);
+        assert_eq!(with_side(1).width, 16);
+        assert_eq!(with_side(1000).width, 256);
     }
 }

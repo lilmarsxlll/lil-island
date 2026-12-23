@@ -48,6 +48,7 @@ fn run() -> Result<()> {
         viewport: ViewportBuilder::default()
             .with_title("lil-island")
             .with_app_id("lil-island")
+            .with_icon(tray_icon::window())
             .with_inner_size(placement::window_size(config.size.clock, config.size.scale))
             .with_decorations(false)
             .with_transparent(true)

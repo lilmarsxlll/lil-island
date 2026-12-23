@@ -60,9 +60,10 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let platform = island_platform::spawn(backend, move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
+        let icon = tray_icon::with_side(island_platform::tray::icon_side());
         let tray = Tray::new(
-            tray_icon::draw(&config.colors),
-            tray_icon::SIDE,
+            icon.rgba,
+            icon.width,
             config.colors.transparency,
             island_platform::autostart(),
             move || ctx.request_repaint(),
@@ -290,12 +291,6 @@ impl App {
         };
         if let Err(error) = result {
             tracing::warn!(?page, "настройки не сохранены: {error:#}");
-        }
-        if page == Page::Color
-            && let Some(tray) = &self.tray
-            && let Err(error) = tray.set_icon(tray_icon::draw(&self.config.colors), tray_icon::SIDE)
-        {
-            tracing::warn!(%error, "значок в трее не перекрашен");
         }
     }
 
