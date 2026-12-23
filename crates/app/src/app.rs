@@ -21,6 +21,8 @@ use crate::settings_window::{Page, Request, Values, Windows};
 use crate::tray_icon;
 use crate::ui::{self, Action, Palette};
 
+/// Сколько островок остается раскрытым после того, как его размер поменяли в настройках.
+const PREVIEW: Duration = Duration::from_millis(1500);
 /// Тень островка целиком помещается в прозрачные поля окна, см. `placement::PADDING`.
 const SHADOW_BLUR: f32 = 18.0;
 const SHADOW_SHIFT: f32 = 2.0;
@@ -35,6 +37,8 @@ pub struct App {
     tray: Option<Tray>,
     visible: bool,
     windows: Windows,
+    /// До какого момента островок раскрыт без мыши: в окне настроек меняют его размер.
+    preview_until: Option<Instant>,
     size: Glide,
     fade: Fade,
     /// Размер окна, который мы запросили последним.
@@ -76,6 +80,7 @@ impl App {
             tray,
             visible: true,
             windows: Windows::new(move || ctx.request_repaint()),
+            preview_until: None,
             fade: Fade::new(View::Clock),
             size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
@@ -234,6 +239,7 @@ impl App {
         Values {
             colors: self.config.colors.clone(),
             scale: self.config.size.scale,
+            expanded: self.config.size.expanded,
             animation: self.config.behavior.animation,
             account: self.state.account().clone(),
         }
@@ -243,6 +249,10 @@ impl App {
         while let Ok((page, request)) = self.windows.requests.try_recv() {
             match request {
                 Request::Scale(scale) => self.config.size.scale = scale,
+                Request::Expanded(size) => {
+                    self.config.size.expanded = size;
+                    self.preview_until = Some(Instant::now() + PREVIEW);
+                }
                 Request::Animation(smoothness) => self.config.behavior.animation = smoothness,
                 Request::Colors(colors) => {
                     self.config.colors = Colors {
@@ -262,7 +272,7 @@ impl App {
 
     fn save(&self, page: Page) {
         let result = match page {
-            Page::Size => settings::save_scale(self.config.size.scale),
+            Page::Size => settings::save_size(&self.config.size),
             Page::Animation => settings::save_animation(self.config.behavior.animation),
             Page::Color => settings::save_colors(&self.config.colors),
             Page::Account => Ok(()),
@@ -279,13 +289,19 @@ impl App {
     }
 
     /// Размер островка с этим содержимым, до умножения на масштаб.
-    fn view_size(&self, view: View) -> [f32; 2] {
+    fn view_size(&self, view: View, pixels_per_point: f32) -> [f32; 2] {
         let sizes = &self.config.size;
         match view {
             View::Clock => sizes.clock,
             View::Media | View::Volume => sizes.compact,
             View::Notification => sizes.notification,
-            View::Expanded => sizes.expanded,
+            View::Expanded => placement::fit(
+                sizes.expanded,
+                sizes.scale,
+                &self.config.position,
+                &self.monitors,
+                pixels_per_point,
+            ),
         }
     }
 
@@ -318,6 +334,9 @@ impl App {
         if let Some(left_at) = self.left_at {
             let collapse_at = left_at + self.collapse_delay();
             wait = wait.min(collapse_at.saturating_duration_since(now));
+        }
+        if let Some(until) = self.preview_until {
+            wait = wait.min(until.saturating_duration_since(now));
         }
         if let Some(deadline) = self.state.next_deadline() {
             wait = wait.min(deadline.saturating_duration_since(now));
@@ -354,10 +373,13 @@ impl eframe::App for App {
 
         let island = placement::island_rect(ui.max_rect(), self.size.value, &self.config.position);
         let inside = pointer(&ctx).is_some_and(|pointer| island.contains(pointer));
-        self.update_hover(inside, ctx.egui_is_using_pointer(), now);
+        self.preview_until = self.preview_until.filter(|until| now < *until);
+        let preview = self.preview_until.is_some();
+        self.update_hover(inside || preview, ctx.egui_is_using_pointer(), now);
 
         let view = self.state.view();
-        let target = self.view_size(view);
+        let pixels_per_point = ctx.pixels_per_point();
+        let target = self.view_size(view, pixels_per_point);
         let dt = ctx.input(|i| i.stable_dt);
         let seconds = animation::seconds(self.config.behavior.animation);
         self.size.target = Vec2::from(target) * self.config.size.scale;
@@ -395,7 +417,7 @@ impl eframe::App for App {
         // закрывает.
         let window = ui.max_rect();
         let content = |view| {
-            let size = Vec2::from(self.view_size(view)) * self.config.size.scale;
+            let size = Vec2::from(self.view_size(view, pixels_per_point)) * self.config.size.scale;
             placement::island_rect(window, size, &self.config.position)
         };
         let opacity = self.fade.current_opacity();

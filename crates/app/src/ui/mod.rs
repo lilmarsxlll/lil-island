@@ -186,7 +186,7 @@ fn format_time(time: Duration) -> String {
     if hours > 0 {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
-        format!("{minutes}:{seconds:02}")
+        format!("{minutes:02}:{seconds:02}")
     }
 }
 
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn time_is_formatted_with_hours_only_when_needed() {
-        assert_eq!(format_time(Duration::from_secs(65)), "1:05");
+        assert_eq!(format_time(Duration::from_secs(65)), "01:05");
         assert_eq!(format_time(Duration::from_secs(3661)), "1:01:01");
     }
 }

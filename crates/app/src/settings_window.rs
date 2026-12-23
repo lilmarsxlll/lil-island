@@ -51,6 +51,8 @@ impl Page {
 pub struct Values {
     pub colors: Colors,
     pub scale: f32,
+    /// Размер окна при наведении.
+    pub expanded: [f32; 2],
     pub animation: u8,
     pub account: Account,
 }
@@ -61,7 +63,10 @@ impl Values {
     pub fn update(&mut self, page: Page, new: Self) {
         let old = std::mem::replace(self, new);
         match page {
-            Page::Size => self.scale = old.scale,
+            Page::Size => {
+                self.scale = old.scale;
+                self.expanded = old.expanded;
+            }
             Page::Animation => self.animation = old.animation,
             Page::Color => self.colors = old.colors,
             Page::Account => {}
@@ -79,6 +84,7 @@ pub enum ToWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Scale(f32),
+    Expanded([f32; 2]),
     Animation(u8),
     Colors(Colors),
     /// Ползунок отпустили, значения этого окна пора сохранить.
@@ -197,6 +203,7 @@ mod tests {
                 ..Colors::default()
             },
             scale: 1.15,
+            expanded: [500.0, 160.0],
             animation: 7,
             account: Account::Confirming {
                 code: "ab\ncd".into(),
@@ -229,6 +236,7 @@ mod tests {
         let new = Values {
             colors: Colors::default(),
             scale: 2.0,
+            expanded: [380.0, 196.0],
             animation: 30,
             account: Account::SignedIn,
         };
@@ -237,7 +245,10 @@ mod tests {
             result.update(page, new.clone());
             let mut expected = new.clone();
             match page {
-                Page::Size => expected.scale = old.scale,
+                Page::Size => {
+                    expected.scale = old.scale;
+                    expected.expanded = old.expanded;
+                }
                 Page::Animation => expected.animation = old.animation,
                 Page::Color => expected.colors = old.colors.clone(),
                 Page::Account => {}

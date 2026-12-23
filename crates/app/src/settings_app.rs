@@ -9,10 +9,9 @@ use eframe::egui::{Context, IconData, Ui, ViewportCommand};
 use crate::settings_window::{Page, Request, ToWindow, Values, send};
 use crate::tray_icon;
 use crate::ui::slider_window::Slider;
-use crate::ui::{self, Palette, account_window, color_window, size_window};
+use crate::ui::{self, Palette, account_window, color_window, size_window, slider_window};
 
 const ANIMATION_SLIDER: Slider = Slider {
-    title: "Анимации",
     label: "Плавность",
     range: 0.0..=50.0,
 };
@@ -29,8 +28,8 @@ pub fn run(page: Page) -> Result<()> {
     };
 
     let window = match page {
-        Page::Size => size_window::SLIDER.window(),
-        Page::Animation => ANIMATION_SLIDER.window(),
+        Page::Size => size_window::window(),
+        Page::Animation => slider_window::window("Анимации", 1),
         Page::Color => color_window::window(),
         Page::Account => account_window::window(),
     };
@@ -114,16 +113,24 @@ impl eframe::App for SettingsApp {
         let (changed, released) = match self.page {
             Page::Size => {
                 let palette = Palette::new(&values.colors);
-                let output = size_window::show(ui, &palette, values.scale);
-                let changed = output.value.map(|scale| {
-                    values.scale = scale;
-                    Request::Scale(scale)
-                });
+                let output =
+                    size_window::show(ui, &palette, &mut values.scale, &mut values.expanded);
+                // Мышь одна, поэтому двигается только один ползунок.
+                let changed = if output.scale_changed {
+                    Some(Request::Scale(values.scale))
+                } else {
+                    output
+                        .expanded_changed
+                        .then_some(Request::Expanded(values.expanded))
+                };
                 (changed, output.released)
             }
             Page::Animation => {
                 let palette = Palette::new(&values.colors);
-                let output = ANIMATION_SLIDER.show(ui, &palette, f32::from(values.animation));
+                let value = f32::from(values.animation);
+                let output = slider_window::panel(ui, &palette, |ui| {
+                    ANIMATION_SLIDER.show(ui, &palette, 0, value)
+                });
                 let changed = output.value.map(|value| {
                     values.animation = value as u8;
                     Request::Animation(values.animation)

@@ -1,4 +1,4 @@
-//! Маленькое окно с одним ползунком, открывается из меню трея.
+//! Маленькое окно с ползунками, открывается из меню трея.
 
 use std::ops::RangeInclusive;
 
@@ -9,10 +9,32 @@ use eframe::egui::{
 use super::{Palette, text, track_bar};
 
 pub struct Slider {
-    pub title: &'static str,
     pub label: &'static str,
     /// Выбирать можно только целые числа.
     pub range: RangeInclusive<f32>,
+}
+
+const WIDTH: f32 = 320.0;
+const PADDING: f32 = 18.0;
+/// Высота одного ползунка с подписями.
+const ROW: f32 = 68.0;
+const GAP: f32 = 20.0;
+
+/// Окно, в котором помещается столько ползунков.
+pub fn window(title: &str, rows: u8) -> ViewportBuilder {
+    let rows = f32::from(rows);
+    let height = 2.0 * PADDING + rows * ROW + (rows - 1.0) * GAP;
+    ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size([WIDTH, height])
+}
+
+/// Рисует фон окна и содержимое поверх него.
+pub fn panel<R>(ui: &mut Ui, palette: &Palette, contents: impl FnOnce(&Ui) -> R) -> R {
+    CentralPanel::default()
+        .frame(Frame::NONE.fill(palette.background.to_opaque()))
+        .show(ui, |ui| contents(ui))
+        .inner
 }
 
 pub struct Output {
@@ -23,18 +45,12 @@ pub struct Output {
 }
 
 impl Slider {
-    pub fn window(&self) -> ViewportBuilder {
-        ViewportBuilder::default()
-            .with_title(self.title)
-            .with_inner_size([320.0, 104.0])
-    }
-
-    /// Вызывать каждый кадр.
-    pub fn show(&self, ui: &mut Ui, palette: &Palette, value: f32) -> Output {
-        let output = CentralPanel::default()
-            .frame(Frame::NONE.fill(palette.background.to_opaque()))
-            .show(ui, |ui| self.contents(ui, palette, value))
-            .inner;
+    /// Вызывать каждый кадр. `row` это номер ползунка в окне сверху вниз.
+    pub fn show(&self, ui: &Ui, palette: &Palette, row: u8, value: f32) -> Output {
+        let area = ui.max_rect().shrink2(vec2(24.0, PADDING));
+        let top = area.top() + f32::from(row) * (ROW + GAP);
+        let area = Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), ROW));
+        let output = self.contents(ui, palette, area, value);
         Output {
             value: output
                 .dragged
@@ -44,8 +60,7 @@ impl Slider {
         }
     }
 
-    fn contents(&self, ui: &Ui, palette: &Palette, value: f32) -> track_bar::Output {
-        let area = ui.max_rect().shrink2(vec2(24.0, 18.0));
+    fn contents(&self, ui: &Ui, palette: &Palette, area: Rect, value: f32) -> track_bar::Output {
         let label = |x, y, anchor, value: &str, size, color| {
             text(
                 ui.painter(),
@@ -68,7 +83,8 @@ impl Slider {
         let (min, max) = (self.range.start().to_string(), self.range.end().to_string());
         label(left, bottom, from, &min, 12.0, palette.text_muted);
         label(right, bottom, to, &max, 12.0, palette.text_muted);
-        track_bar::show(ui, "slider", bar, self.fraction_at(value), true, palette)
+        let fraction = self.fraction_at(value);
+        track_bar::show(ui, self.label, bar, fraction, true, palette)
     }
 
     /// Положение ползунка от 0.0 до 1.0. В файле может стоять значение и за его пределами.
@@ -88,7 +104,6 @@ mod tests {
     #[test]
     fn slider_gives_whole_numbers_and_stays_in_range() {
         let slider = Slider {
-            title: "",
             label: "",
             range: 20.0..=50.0,
         };

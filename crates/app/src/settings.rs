@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use directories::ProjectDirs;
 use island_core::Config;
-use island_core::config::{Colors, Position};
-use toml_edit::{DocumentMut, Item};
+use island_core::config::{Colors, Position, Size};
+use toml_edit::{Array, DocumentMut, Item};
 
 pub fn load() -> Result<Config> {
     let path = path()?;
@@ -32,8 +32,9 @@ pub fn save_colors(colors: &Colors) -> Result<()> {
     save("colors", &color_values(colors)?)
 }
 
-pub fn save_scale(scale: f32) -> Result<()> {
-    save("size", &size_scale(scale))
+/// Масштаб и размер окна при наведении.
+pub fn save_size(size: &Size) -> Result<()> {
+    save("size", &size_values(size))
 }
 
 pub fn save_animation(smoothness: u8) -> Result<()> {
@@ -55,10 +56,12 @@ fn color_values(colors: &Colors) -> Result<DocumentMut> {
     Ok(values)
 }
 
-fn size_scale(scale: f32) -> DocumentMut {
-    let mut values = DocumentMut::new();
+fn size_values(size: &Size) -> DocumentMut {
     // Без округления 1.15 записалось бы как 1.149999976158142.
-    values["scale"] = toml_edit::value((f64::from(scale) * 100.0).round() / 100.0);
+    let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
+    let mut values = DocumentMut::new();
+    values["scale"] = toml_edit::value(round(size.scale));
+    values["expanded"] = toml_edit::value(Array::from_iter(size.expanded.map(round)));
     values
 }
 
@@ -156,12 +159,19 @@ mod tests {
     }
 
     #[test]
-    fn only_scale_changes_and_it_stays_short() {
+    fn only_chosen_sizes_change_and_they_stay_short() {
         for (scale, text) in [(1.15, "1.15"), (2.0, "2.0"), (2.5, "2.5")] {
-            let expected = DEFAULT.replace("scale = 1.0 #", &format!("scale = {text} #"));
-            let new = with_values(DEFAULT, "size", &size_scale(scale)).unwrap();
+            let size = Size {
+                scale,
+                expanded: [520.0, 160.0],
+                ..Size::default()
+            };
+            let expected = DEFAULT
+                .replace("scale = 1.0 #", &format!("scale = {text} #"))
+                .replace("expanded = [380.0, 196.0]", "expanded = [520.0, 160.0]");
+            let new = with_values(DEFAULT, "size", &size_values(&size)).unwrap();
             assert_eq!(new, expected);
-            assert_eq!(Config::from_toml(&new).unwrap().size.scale, scale);
+            assert_eq!(Config::from_toml(&new).unwrap().size, size);
         }
     }
 

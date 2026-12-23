@@ -16,6 +16,21 @@ pub fn window_size(island: [f32; 2], scale: f32) -> Vec2 {
     (Vec2::from(island) * scale + Vec2::splat(2.0 * PADDING)).ceil()
 }
 
+/// Уменьшает островок, если с этим масштабом он шире или выше экрана.
+pub fn fit(
+    island: [f32; 2],
+    scale: f32,
+    position: &Position,
+    monitors: &[Monitor],
+    pixels_per_point: f32,
+) -> [f32; 2] {
+    let Some(monitor) = monitors.get(position.monitor).or(monitors.first()) else {
+        return island;
+    };
+    let room = screen(monitor, pixels_per_point).shrink(MARGIN).size() / scale;
+    Vec2::from(island).min(room).into()
+}
+
 /// Прямоугольник островка внутри окна: прижат к той же стороне, что и окно к экрану.
 pub fn island_rect(window: Rect, island: Vec2, position: &Position) -> Rect {
     anchored(window.shrink(PADDING), island, position.anchor)
@@ -167,6 +182,21 @@ mod tests {
         assert_eq!((top.center().x, top.top()), (960.0, 8.0));
         let corner = place(0, Anchor::BottomRight, [10.0, 20.0]);
         assert_eq!((corner.right(), corner.bottom()), (1910.0, 1060.0));
+    }
+
+    #[test]
+    fn island_wider_than_the_screen_is_cut_to_it() {
+        let position = Position {
+            monitor: 1,
+            ..Position::default()
+        };
+        let fit = |scale| fit([700.0, 196.0], scale, &position, &MONITORS, 1.0);
+        assert_eq!(fit(1.0), [700.0, 196.0]);
+        assert_eq!(fit(2.0), [632.0, 196.0]);
+        assert_eq!(
+            super::fit([700.0, 196.0], 2.0, &position, &[], 1.0),
+            [700.0, 196.0]
+        );
     }
 
     #[test]

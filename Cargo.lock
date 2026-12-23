@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "island-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "toml",
@@ -1352,7 +1352,7 @@ dependencies = [
 
 [[package]]
 name = "island-platform"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "island-core",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "lil-island"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "chrono",

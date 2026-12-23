@@ -51,16 +51,18 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     let gap = 10.0 * s;
     let mut right = clock.left() - gap;
     // Без длительности (радио, стримы) позиция ничего не говорит.
-    if session.duration.is_some_and(|d| !d.is_zero()) {
+    if let Some(duration) = session.duration.filter(|d| !d.is_zero()) {
+        let position = format_time(session.position_at(frame.now));
         // Цвет акцента, чтобы не путать время трека с часами.
         let time = text(
             painter,
             pos2(right, y),
             Align2::RIGHT_CENTER,
-            &format_time(session.position_at(frame.now)),
+            &format!("{position}/{}", format_time(duration)),
             13.0 * s,
             frame.palette.accent,
-            56.0 * s,
+            // С часами, как у подкастов, строка вдвое длиннее.
+            112.0 * s,
         );
         right = time.left() - gap;
     }
