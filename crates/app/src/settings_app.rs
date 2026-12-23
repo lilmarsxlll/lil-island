@@ -108,11 +108,18 @@ impl eframe::App for SettingsApp {
         let (changed, released) = match self.page {
             Page::Size => {
                 let palette = Palette::new(&values.colors);
-                let output =
-                    size_window::show(ui, &palette, &mut values.scale, &mut values.expanded);
+                let output = size_window::show(
+                    ui,
+                    &palette,
+                    &mut values.scale,
+                    &mut values.compact,
+                    &mut values.expanded,
+                );
                 // Мышь одна, поэтому двигается только один ползунок.
                 let changed = if output.scale_changed {
                     Some(Request::Scale(values.scale))
+                } else if output.compact_changed {
+                    Some(Request::Compact(values.compact))
                 } else {
                     output
                         .expanded_changed

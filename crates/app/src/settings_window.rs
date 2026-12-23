@@ -51,6 +51,8 @@ impl Page {
 pub struct Values {
     pub colors: Colors,
     pub scale: f32,
+    /// Размер свернутого островка.
+    pub compact: [f32; 2],
     /// Размер окна при наведении.
     pub expanded: [f32; 2],
     pub animation: u8,
@@ -65,6 +67,7 @@ impl Values {
         match page {
             Page::Size => {
                 self.scale = old.scale;
+                self.compact = old.compact;
                 self.expanded = old.expanded;
             }
             Page::Animation => self.animation = old.animation,
@@ -84,6 +87,7 @@ pub enum ToWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     Scale(f32),
+    Compact([f32; 2]),
     Expanded([f32; 2]),
     Animation(u8),
     Colors(Colors),
@@ -203,6 +207,7 @@ mod tests {
                 ..Colors::default()
             },
             scale: 1.15,
+            compact: [420.0, 50.0],
             expanded: [500.0, 160.0],
             animation: 7,
             account: Account::Confirming {
@@ -236,6 +241,7 @@ mod tests {
         let new = Values {
             colors: Colors::default(),
             scale: 2.0,
+            compact: [320.0, 36.0],
             expanded: [380.0, 196.0],
             animation: 30,
             account: Account::SignedIn,
@@ -247,6 +253,7 @@ mod tests {
             match page {
                 Page::Size => {
                     expected.scale = old.scale;
+                    expected.compact = old.compact;
                     expected.expanded = old.expanded;
                 }
                 Page::Animation => expected.animation = old.animation,

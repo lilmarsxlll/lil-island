@@ -21,11 +21,18 @@ use crate::settings_window::{Page, Request, Values, Windows};
 use crate::tray_icon;
 use crate::ui::{self, Action, Palette};
 
-/// Сколько островок остается раскрытым после того, как его размер поменяли в настройках.
+/// Сколько островок показывает размер, который поменяли в настройках.
 const PREVIEW: Duration = Duration::from_millis(1500);
 /// Тень островка целиком помещается в прозрачные поля окна, см. `placement::PADDING`.
 const SHADOW_BLUR: f32 = 18.0;
 const SHADOW_SHIFT: f32 = 2.0;
+
+/// Размер, который меняют в окне настроек.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Preview {
+    Compact,
+    Expanded,
+}
 
 pub struct App {
     config: Config,
@@ -37,8 +44,8 @@ pub struct App {
     tray: Option<Tray>,
     visible: bool,
     windows: Windows,
-    /// До какого момента островок раскрыт без мыши: в окне настроек меняют его размер.
-    preview_until: Option<Instant>,
+    /// Какой размер меняют в окне настроек и до какого момента его показывать.
+    preview: Option<(Preview, Instant)>,
     size: Glide,
     fade: Fade,
     /// Размер окна, который мы запросили последним.
@@ -84,7 +91,7 @@ impl App {
             tray,
             visible: true,
             windows: Windows::new(move || ctx.request_repaint()),
-            preview_until: None,
+            preview: None,
             fade: Fade::new(View::Clock),
             size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
@@ -251,6 +258,7 @@ impl App {
         Values {
             colors: self.config.colors.clone(),
             scale: self.config.size.scale,
+            compact: self.config.size.compact,
             expanded: self.config.size.expanded,
             animation: self.config.behavior.animation,
             account: self.state.account().clone(),
@@ -261,9 +269,15 @@ impl App {
         while let Ok((page, request)) = self.windows.requests.try_recv() {
             match request {
                 Request::Scale(scale) => self.config.size.scale = scale,
+                Request::Compact(size) => {
+                    self.config.size.compact = size;
+                    // Иначе островок менял бы высоту каждый раз, когда музыка начинается.
+                    self.config.size.clock[1] = size[1];
+                    self.preview = Some((Preview::Compact, Instant::now() + PREVIEW));
+                }
                 Request::Expanded(size) => {
                     self.config.size.expanded = size;
-                    self.preview_until = Some(Instant::now() + PREVIEW);
+                    self.preview = Some((Preview::Expanded, Instant::now() + PREVIEW));
                 }
                 Request::Animation(smoothness) => self.config.behavior.animation = smoothness,
                 Request::Colors(colors) => {
@@ -297,17 +311,20 @@ impl App {
     /// Размер островка с этим содержимым, до умножения на масштаб.
     fn view_size(&self, view: View, pixels_per_point: f32) -> [f32; 2] {
         let sizes = &self.config.size;
-        match view {
-            View::Clock => sizes.clock,
-            View::Media | View::Volume => sizes.compact,
-            View::Notification => sizes.notification,
-            View::Expanded => placement::fit(
-                sizes.expanded,
+        let fit = |size| {
+            placement::fit(
+                size,
                 sizes.scale,
                 &self.config.position,
                 &self.monitors,
                 pixels_per_point,
-            ),
+            )
+        };
+        match view {
+            View::Clock => sizes.clock,
+            View::Media | View::Volume => fit(sizes.compact),
+            View::Notification => sizes.notification,
+            View::Expanded => fit(sizes.expanded),
         }
     }
 
@@ -354,7 +371,7 @@ impl App {
             let collapse_at = left_at + self.collapse_delay();
             wait = wait.min(collapse_at.saturating_duration_since(now));
         }
-        if let Some(until) = self.preview_until {
+        if let Some((_, until)) = self.preview {
             wait = wait.min(until.saturating_duration_since(now));
         }
         if let Some(deadline) = self.state.next_deadline() {
@@ -393,11 +410,21 @@ impl eframe::App for App {
 
         let island = placement::island_rect(ui.max_rect(), self.size.value, &self.config.position);
         let inside = pointer(&ctx).is_some_and(|pointer| island.contains(pointer));
-        self.preview_until = self.preview_until.filter(|until| now < *until);
-        let preview = self.preview_until.is_some();
-        self.update_hover(inside || preview, ctx.egui_is_using_pointer(), now);
+        self.preview = self.preview.filter(|(_, until)| now < *until);
+        let preview = self.preview.map(|(preview, _)| preview);
+        self.update_hover(
+            inside || preview == Some(Preview::Expanded),
+            ctx.egui_is_using_pointer(),
+            now,
+        );
 
-        let view = self.state.view();
+        let view = match self.state.view() {
+            // У часов своя ширина. Без музыки выбранную видно только на громкости.
+            View::Clock if preview == Some(Preview::Compact) && self.state.volume().is_some() => {
+                View::Volume
+            }
+            view => view,
+        };
         let pixels_per_point = ctx.pixels_per_point();
         let target = self.view_size(view, pixels_per_point);
         let dt = ctx.input(|i| i.stable_dt);

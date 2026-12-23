@@ -1,9 +1,17 @@
 //! Свернутые виды: часы, медиа, громкость, уведомление.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 use island_core::PlaybackStatus;
 
 use super::{Frame, cover, format_time, icons, text, track_bar, visualizer};
+
+/// Какие размеры можно выбрать в окне настроек, до умножения на масштаб.
+pub const COMPACT_WIDTH: RangeInclusive<f32> = 240.0..=600.0;
+pub const COMPACT_HEIGHT: RangeInclusive<f32> = 28.0..=80.0;
+/// Сколько места надо оставить названию. Если его меньше, визуализатор не показывается.
+const TITLE: f32 = 40.0;
 
 pub fn clock(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     text(
@@ -25,16 +33,22 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     let painter = ui.painter();
     let y = rect.center().y;
 
-    let place = Rect::from_center_size(pos2(rect.left() + 20.0 * s, y), vec2(24.0, 24.0) * s);
+    // Обложка растет вместе с островком.
+    let side = rect.height() - 12.0 * s;
+    let place = Rect::from_center_size(
+        pos2(rect.left() + 8.0 * s + side / 2.0, y),
+        vec2(side, side),
+    );
+    let radius = side * 0.29;
     if session.status == PlaybackStatus::Playing {
-        cover(ui, frame, place, 7.0 * s, Color32::WHITE);
+        cover(ui, frame, place, radius, Color32::WHITE);
     } else {
         // На паузе обложка темнеет, поверх нее значок.
-        cover(ui, frame, place, 7.0 * s, Color32::from_gray(110));
+        cover(ui, frame, place, radius, Color32::from_gray(110));
         icons::with_shadow(
             painter,
             icons::pause,
-            place.shrink(7.0 * s),
+            place.shrink(radius),
             frame.palette.text,
         );
     }
@@ -66,14 +80,14 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
         );
         right = time.left() - gap;
     }
-    let bars = Rect::from_min_max(
-        pos2(right - 34.0 * s, y - 9.0 * s),
-        pos2(right, y + 9.0 * s),
-    );
-    visualizer::paint(painter, bars, frame.state.bars(), frame.palette);
-    right = bars.left() - gap;
+    let left = place.right() + 8.0 * s;
+    let bars =
+        Align2::RIGHT_CENTER.anchor_size(pos2(right, y), vec2(34.0 * s, rect.height() / 2.0));
+    if bars.left() - gap - left >= TITLE * s {
+        visualizer::paint(painter, bars, frame.state.bars(), frame.palette);
+        right = bars.left() - gap;
+    }
     // Названию достается все, что осталось.
-    let left = rect.left() + 40.0 * s;
     text(
         painter,
         pos2(left, y),

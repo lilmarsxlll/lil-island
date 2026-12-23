@@ -32,7 +32,7 @@ pub fn save_colors(colors: &Colors) -> Result<()> {
     save("colors", &color_values(colors)?)
 }
 
-/// Масштаб и размер окна при наведении.
+/// Масштаб и размеры, которые выбирают в окне настроек.
 pub fn save_size(size: &Size) -> Result<()> {
     save("size", &size_values(size))
 }
@@ -61,6 +61,9 @@ fn size_values(size: &Size) -> DocumentMut {
     let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
     let mut values = DocumentMut::new();
     values["scale"] = toml_edit::value(round(size.scale));
+    // Высота у часов та же, что у остальных свернутых видов.
+    values["clock"] = toml_edit::value(Array::from_iter(size.clock.map(round)));
+    values["compact"] = toml_edit::value(Array::from_iter(size.compact.map(round)));
     values["expanded"] = toml_edit::value(Array::from_iter(size.expanded.map(round)));
     values
 }
@@ -163,11 +166,15 @@ mod tests {
         for (scale, text) in [(1.15, "1.15"), (2.0, "2.0"), (2.5, "2.5")] {
             let size = Size {
                 scale,
+                clock: [120.0, 44.0],
+                compact: [400.0, 44.0],
                 expanded: [520.0, 160.0],
                 ..Size::default()
             };
             let expected = DEFAULT
                 .replace("scale = 1.0 #", &format!("scale = {text} #"))
+                .replace("clock = [120.0, 36.0]", "clock = [120.0, 44.0]")
+                .replace("compact = [320.0, 36.0]", "compact = [400.0, 44.0]")
                 .replace("expanded = [380.0, 196.0]", "expanded = [520.0, 160.0]");
             let new = with_values(DEFAULT, "size", &size_values(&size)).unwrap();
             assert_eq!(new, expected);
