@@ -3,7 +3,7 @@
 use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 use island_core::PlaybackStatus;
 
-use super::{Frame, cover, format_time, icons, text, track_bar};
+use super::{Frame, cover, format_time, icons, text, track_bar, visualizer};
 
 pub fn clock(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
     text(
@@ -66,6 +66,12 @@ pub fn media(ui: &Ui, frame: &Frame<'_>, rect: Rect) {
         );
         right = time.left() - gap;
     }
+    let bars = Rect::from_min_max(
+        pos2(right - 34.0 * s, y - 9.0 * s),
+        pos2(right, y + 9.0 * s),
+    );
+    visualizer::paint(painter, bars, frame.state.bars(), frame.palette);
+    right = bars.left() - gap;
     // Названию достается все, что осталось.
     let left = rect.left() + 40.0 * s;
     text(

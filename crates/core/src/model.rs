@@ -127,6 +127,11 @@ pub struct Volume {
     pub muted: bool,
 }
 
+/// Сколько полос у визуализатора.
+pub const BARS: usize = 8;
+/// Высота полос от 0.0 до 1.0: слева басы, справа верхние частоты.
+pub type Bars = [f32; BARS];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
     pub id: u32,
@@ -158,6 +163,8 @@ pub enum Event {
     Volume(Volume),
     /// Нажали клавишу громкости, или свой индикатор хотела показать система. Уровень надо показать, даже если он уже на пределе.
     VolumeKey,
+    /// Как сейчас звучит то, что просили слушать через [`Command::Listen`].
+    Bars(Bars),
     Account(Account),
     Notification(Notification),
 }
@@ -175,6 +182,8 @@ pub enum Command {
     SetSourceVolume(SourceId, f32),
     /// Забирать ли клавиши громкости у системы. Пока они у нас, ее индикатор не появляется.
     CatchVolumeKeys(bool),
+    /// Чей звук показывать в визуализаторе. `None`, пока он не нужен.
+    Listen(Option<SourceId>),
     /// Войти в Яндекс Музыку. Если вход уже начат, снова открыть страницу с кодом.
     SignIn,
     /// Выйти или отменить начатый вход.

@@ -258,6 +258,7 @@ impl Sources {
             Command::SetVolume(_)
             | Command::SetSourceVolume(..)
             | Command::CatchVolumeKeys(_)
+            | Command::Listen(_)
             | Command::SignIn
             | Command::SignOut => {
                 tracing::warn!(?command, "медиа не умеет эту команду");
@@ -471,6 +472,7 @@ impl Source {
             | Command::SetVolume(_)
             | Command::SetSourceVolume(..)
             | Command::CatchVolumeKeys(_)
+            | Command::Listen(_)
             | Command::SignIn
             | Command::SignOut => {
                 return Ok(());

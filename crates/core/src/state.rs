@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use crate::config::Behavior;
 use crate::model::{
-    Account, Event, MediaSession, MediaSnapshot, Notification, PlaybackStatus, SourceId, Volume,
+    Account, BARS, Bars, Event, MediaSession, MediaSnapshot, Notification, PlaybackStatus,
+    SourceId, Volume,
 };
 
 /// Что показывает островок. Порядок приоритета описан в [`IslandState::view`].
@@ -24,6 +25,7 @@ pub struct IslandState {
     /// Источник, выбранный пользователем вручную.
     pinned: Option<SourceId>,
     volume: Option<Volume>,
+    bars: Bars,
     volume_until: Option<Instant>,
     /// Первое уведомление в очереди показывается сейчас.
     notifications: VecDeque<Notification>,
@@ -42,6 +44,7 @@ impl IslandState {
             media: MediaSnapshot::default(),
             pinned: None,
             volume: None,
+            bars: [0.0; BARS],
             volume_until: None,
             notifications: VecDeque::new(),
             notification_until: None,
@@ -65,6 +68,7 @@ impl IslandState {
                 }
             }
             Event::VolumeKey => self.show_volume(now),
+            Event::Bars(bars) => self.bars = bars,
             Event::Account(account) => self.account = account,
             Event::Notification(notification) => {
                 self.notifications.push_back(notification);
@@ -145,6 +149,10 @@ impl IslandState {
 
     pub fn volume(&self) -> Option<Volume> {
         self.volume
+    }
+
+    pub fn bars(&self) -> &Bars {
+        &self.bars
     }
 
     pub fn account(&self) -> &Account {

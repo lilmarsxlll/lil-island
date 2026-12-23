@@ -12,6 +12,7 @@ mod cover;
 mod demo;
 #[cfg(any(windows, test))]
 mod favorites;
+mod spectrum;
 pub mod tray;
 #[cfg(windows)]
 mod windows;
@@ -99,6 +100,23 @@ pub fn show_error(text: &str) {
     windows::show_error(text);
     #[cfg(not(windows))]
     let _ = text;
+}
+
+/// Запускается ли программа вместе с системой. `None`, если настроить это здесь нельзя.
+pub fn autostart() -> Option<bool> {
+    #[cfg(windows)]
+    return Some(windows::autostart::enabled());
+    #[cfg(not(windows))]
+    return None;
+}
+
+/// Включает или выключает запуск вместе с системой.
+pub fn set_autostart(on: bool) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    windows::autostart::set(on)?;
+    #[cfg(not(windows))]
+    let _ = on;
+    Ok(())
 }
 
 /// Мониторы, основной идет первым. Пустой список значит, что ОС их не сообщает.

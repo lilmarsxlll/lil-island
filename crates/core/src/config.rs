@@ -93,7 +93,7 @@ impl Default for Size {
         Self {
             scale: 1.0,
             clock: [120.0, 36.0],
-            compact: [280.0, 36.0],
+            compact: [320.0, 36.0],
             notification: [340.0, 64.0],
             expanded: [380.0, 196.0],
             corner_radius: 32.0,

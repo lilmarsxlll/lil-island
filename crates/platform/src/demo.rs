@@ -1,16 +1,17 @@
 //! Выдуманный плеер: отвечает на команды и время от времени шлет уведомления.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use island_core::{
-    Account, Command, Controls, Cover, Event, MediaSession, MediaSnapshot, Notification,
+    Account, BARS, Command, Controls, Cover, Event, MediaSession, MediaSnapshot, Notification,
     PlaybackStatus, SourceId, Volume,
 };
 
 use crate::Emitter;
+use crate::spectrum::{self, Spectrum};
 
 const NOTIFICATION_EVERY: Duration = Duration::from_secs(15);
 /// Через сколько выдуманный пользователь "вводит" код для входа.
@@ -42,6 +43,9 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
     let mut notification_id = 0;
     let mut next_notification = Instant::now() + NOTIFICATION_EVERY;
     let mut sign_in_at: Option<Instant> = None;
+    let (sound, sound_inbox) = channel();
+    let sound_emitter = emitter.clone();
+    thread::spawn(move || play(&sound_emitter, &sound_inbox));
 
     emitter.emit(Event::Account(Account::SignedIn));
     emitter.emit(Event::Volume(volume));
@@ -57,6 +61,11 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
             }
             // Клавиши громкости остаются у системы: выдуманную громкость ими не меняют.
             Ok(Command::CatchVolumeKeys(_)) => continue,
+            Ok(Command::Listen(id)) => {
+                // Ошибка значит, что окно закрывается.
+                let _ = sound.send(id.is_some());
+                continue;
+            }
             Ok(Command::SignIn) => {
                 sign_in_at = Some(Instant::now() + SIGN_IN_AFTER);
                 Event::Account(Account::Confirming {
@@ -94,6 +103,40 @@ fn run(emitter: &Emitter, commands: &Receiver<Command>) {
         };
         if !emitter.emit(event) {
             return;
+        }
+    }
+}
+
+/// Показывает в визуализаторе выдуманную музыку, пока ее просят слушать.
+fn play(emitter: &Emitter, inbox: &Receiver<bool>) {
+    const RATE: usize = 48_000;
+    let mut spectrum = Spectrum::new(RATE as f32);
+    let mut playing = false;
+    let mut sent = [0.0; BARS];
+    let mut time = 0;
+    loop {
+        if !playing && sent == [0.0; BARS] {
+            let Ok(message) = inbox.recv() else { return };
+            playing = message;
+        }
+        match inbox.try_recv() {
+            Ok(message) => playing = message,
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => return,
+        }
+        thread::sleep(spectrum::TICK);
+        if playing {
+            for _ in 0..RATE * spectrum::TICK.as_millis() as usize / 1000 {
+                time += 1;
+                spectrum.push(spectrum::demo_music(time as f32 / RATE as f32));
+            }
+        }
+        let bars = spectrum.bars(spectrum::TICK);
+        if bars != sent {
+            sent = bars;
+            if !emitter.emit(Event::Bars(bars)) {
+                return;
+            }
         }
     }
 }
@@ -178,6 +221,7 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         | Command::SetSourceVolume(id, _) => id,
         Command::SetVolume(_)
         | Command::CatchVolumeKeys(_)
+        | Command::Listen(_)
         | Command::SignIn
         | Command::SignOut => return,
     };
@@ -209,6 +253,7 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         }
         Command::SetVolume(_)
         | Command::CatchVolumeKeys(_)
+        | Command::Listen(_)
         | Command::SignIn
         | Command::SignOut => {}
     }

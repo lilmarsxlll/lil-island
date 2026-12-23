@@ -82,6 +82,15 @@ impl Mixer {
             .collect()
     }
 
+    /// Процесс, который выводит звук источника. `None`, если он не нашелся.
+    pub(super) fn process_id(&self, id: &SourceId) -> Option<u32> {
+        let (_, app) = self.sources.iter().find(|(source, _)| source == id)?;
+        self.sessions(app)
+            .filter_map(|session| Some((session.read().ok()?.0, session.process_id)))
+            .max_by_key(|(priority, _)| *priority)
+            .map(|(_, process)| process)
+    }
+
     pub(super) fn set(&self, id: &SourceId, level: f32) {
         let Some((_, app)) = self.sources.iter().find(|(source, _)| source == id) else {
             return;
@@ -167,6 +176,7 @@ struct Session {
     volume: ISimpleAudioVolume,
     listener: IAudioSessionEvents,
     process: Process,
+    process_id: u32,
 }
 
 impl Session {
@@ -175,10 +185,11 @@ impl Session {
         let volume = control.cast()?;
         let listener: IAudioSessionEvents = SessionListener(outbox.clone()).into();
         // SAFETY: интерфейсы живы, обработчик отписывается в `drop`.
-        let process = unsafe {
-            let process = process(control.GetProcessId()?)?;
+        let (process, process_id) = unsafe {
+            let process_id = control.GetProcessId()?;
+            let process = process(process_id)?;
             control.RegisterAudioSessionNotification(&listener)?;
-            process
+            (process, process_id)
         };
         tracing::debug!(?process, "звуковая сессия");
         Ok(Self {
@@ -186,6 +197,7 @@ impl Session {
             volume,
             listener,
             process,
+            process_id,
         })
     }
 

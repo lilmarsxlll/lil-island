@@ -1,6 +1,10 @@
 //! Полоса с ползунком: таймлайн и громкость.
 
-use eframe::egui::{CornerRadius, Painter, Rect, Sense, Ui, epaint::RectShape, pos2, vec2};
+use std::f32::consts::PI;
+
+use eframe::egui::{
+    Color32, CornerRadius, Mesh, Painter, Rect, Sense, Shape, Ui, epaint::RectShape, pos2, vec2,
+};
 
 use super::{Palette, shadow};
 
@@ -72,4 +76,35 @@ pub fn paint(painter: &Painter, rect: Rect, value: f32, palette: &Palette) {
     let right = rect.left() + rect.width() * value.clamp(0.0, 1.0);
     let filled = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));
     fill(filled, palette.accent);
+}
+
+/// Блик, который бежит по заполненной части полосы. `phase` от 0.0 до 1.0 это путь слева направо,
+/// `half` половина ширины блика, `strength` его непрозрачность.
+pub fn shine(painter: &Painter, rect: Rect, value: f32, phase: f32, half: f32, strength: f32) {
+    let width = rect.width() * value.clamp(0.0, 1.0);
+    // Концы полосы скруглены, а блик прямой: туда его не пускаем.
+    let inside = Rect::from_min_size(rect.min, vec2(width, rect.height()))
+        .shrink2(vec2(rect.height() / 4.0, 0.0));
+    if !inside.is_positive() {
+        return;
+    }
+    // У краев блик гаснет, иначе он возникал бы из ниоткуда.
+    let color = Color32::WHITE.gamma_multiply(strength * (phase * PI).sin());
+    let center = inside.left() + inside.width() * phase;
+    let mut mesh = Mesh::default();
+    for (x, color) in [
+        (center - half, Color32::TRANSPARENT),
+        (center, color),
+        (center + half, Color32::TRANSPARENT),
+    ] {
+        mesh.colored_vertex(pos2(x, inside.top()), color);
+        mesh.colored_vertex(pos2(x, inside.bottom()), color);
+    }
+    for i in [0, 2] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 2, i + 3);
+    }
+    painter
+        .with_clip_rect(inside.intersect(painter.clip_rect()))
+        .add(Shape::mesh(mesh));
 }

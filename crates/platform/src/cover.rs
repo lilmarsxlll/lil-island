@@ -3,8 +3,8 @@
 use image::{DynamicImage, ImageResult, imageops::FilterType};
 use island_core::Cover;
 
-/// С запасом на масштаб 200% и крупный островок.
-const MAX_SIDE: u32 = 192;
+/// С запасом на крупную обложку в развернутом островке и масштаб 200%.
+const MAX_SIDE: u32 = 400;
 
 pub(crate) fn decode(bytes: &[u8]) -> ImageResult<Cover> {
     Ok(square(&image::load_from_memory(bytes)?))

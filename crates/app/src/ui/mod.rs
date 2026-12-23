@@ -19,6 +19,7 @@ pub mod shadow;
 pub mod size_window;
 pub mod slider_window;
 mod track_bar;
+mod visualizer;
 
 pub enum Action {
     Command(Command),

@@ -10,7 +10,7 @@ use eframe::egui::{
     TextureHandle, TextureId, TextureOptions, Ui, Vec2, ViewportCommand, Visuals, pos2,
 };
 use island_core::config::Colors;
-use island_core::{Command, Config, Cover, IslandState, PlaybackStatus, View};
+use island_core::{Command, Config, Cover, IslandState, PlaybackStatus, SourceId, View};
 use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
 
@@ -50,6 +50,8 @@ pub struct App {
     left_at: Option<Instant>,
     /// Последняя загруженная обложка, чтобы не грузить ее в видеопамять каждый кадр.
     cover: Option<(Arc<Cover>, TextureHandle)>,
+    /// Чей звук сейчас просим для визуализатора.
+    listening: Option<SourceId>,
 }
 
 impl App {
@@ -62,6 +64,7 @@ impl App {
             tray_icon::draw(&config.colors),
             tray_icon::SIDE,
             config.colors.transparency,
+            island_platform::autostart(),
             move || ctx.request_repaint(),
         )
         .inspect_err(|error| tracing::warn!(%error, "значок в трее не создан"))
@@ -88,6 +91,7 @@ impl App {
             grab: None,
             left_at: None,
             cover: None,
+            listening: None,
             config,
         }
     }
@@ -212,6 +216,13 @@ impl App {
                         tracing::warn!("прозрачность не сохранена: {error:#}");
                     }
                 }
+                TrayEvent::Autostart => {
+                    let on = !island_platform::autostart().unwrap_or(false);
+                    if let Err(error) = island_platform::set_autostart(on) {
+                        tracing::warn!(on, %error, "автозапуск не изменен");
+                    }
+                    tray.set_autostart(island_platform::autostart().unwrap_or(false));
+                }
                 TrayEvent::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
@@ -316,6 +327,19 @@ impl App {
         }
     }
 
+    /// Визуализатору нужен звук, только пока островок видно и музыка играет.
+    fn update_listening(&mut self) {
+        let wanted = self
+            .state
+            .active_session()
+            .filter(|session| self.visible && session.status == PlaybackStatus::Playing)
+            .map(|session| &session.id);
+        if wanted != self.listening.as_ref() {
+            self.listening = wanted.cloned();
+            self.handle(Action::Command(Command::Listen(self.listening.clone())));
+        }
+    }
+
     /// Через сколько перерисоваться, если никто не разбудит раньше.
     fn next_repaint(&self, now: Instant) -> Duration {
         // Пока островок тянут, его двигает каждый кадр, а не событие мыши.
@@ -365,6 +389,7 @@ impl eframe::App for App {
         }
         self.state.tick(now);
         self.handle_windows();
+        self.update_listening();
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {

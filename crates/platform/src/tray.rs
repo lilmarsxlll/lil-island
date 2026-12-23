@@ -14,6 +14,7 @@ const SIZE: &str = "size";
 const ANIMATION: &str = "animation";
 const COLOR: &str = "color";
 const ACCOUNT: &str = "account";
+const AUTOSTART: &str = "autostart";
 /// После двоеточия идут проценты.
 const TRANSPARENCY: &str = "transparency:";
 /// Шаг выбора прозрачности в меню, в процентах.
@@ -33,6 +34,8 @@ pub enum TrayEvent {
     Color,
     /// Открыть окно со входом в Яндекс Музыку.
     Account,
+    /// Включить или выключить запуск вместе с системой.
+    Autostart,
     Quit,
 }
 
@@ -42,16 +45,20 @@ pub struct Tray {
     toggle: MenuItem,
     /// Пункты выбора прозрачности и их проценты.
     transparency: Vec<(u8, CheckMenuItem)>,
+    /// `None`, если автозапуска в этой системе нет.
+    autostart: Option<CheckMenuItem>,
     icon: TrayIcon,
 }
 
 impl Tray {
-    /// `rgba` это квадратная картинка со стороной `side`. `transparency` отмечается в меню.
-    /// `wake` вызывается после события.
+    /// `rgba` это квадратная картинка со стороной `side`. `transparency` и `autostart`
+    /// отмечаются в меню, а если `autostart` нет, то нет и такого пункта. `wake` вызывается после
+    /// события.
     pub fn new(
         rgba: Vec<u8>,
         side: u32,
         transparency: u8,
+        autostart: Option<bool>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let (sender, events) = channel();
@@ -76,6 +83,12 @@ impl Tray {
                 &MenuItem::with_id(ACCOUNT, "Яндекс Музыка", true, None),
             ],
         )?;
+        let autostart = autostart.map(|on| {
+            CheckMenuItem::with_id(AUTOSTART, "Запускать вместе с Windows", true, on, None)
+        });
+        if let Some(item) = &autostart {
+            settings.append(item)?;
+        }
         let menu =
             Menu::with_items(&[&toggle, &settings, &PredefinedMenuItem::separator(), &quit])?;
         let icon = TrayIconBuilder::new()
@@ -89,6 +102,7 @@ impl Tray {
             events,
             toggle,
             transparency: levels,
+            autostart,
             icon,
         })
     }
@@ -110,6 +124,13 @@ impl Tray {
     pub fn set_transparency(&self, percent: u8) {
         for (level, item) in &self.transparency {
             item.set_checked(*level == percent);
+        }
+    }
+
+    /// Вызывать после каждого нажатия: галочка переключается сама, даже если включить не вышло.
+    pub fn set_autostart(&self, on: bool) {
+        if let Some(item) = &self.autostart {
+            item.set_checked(on);
         }
     }
 }
@@ -168,6 +189,7 @@ fn menu_event(id: &str) -> Option<TrayEvent> {
         ANIMATION => Some(TrayEvent::Animation),
         COLOR => Some(TrayEvent::Color),
         ACCOUNT => Some(TrayEvent::Account),
+        AUTOSTART => Some(TrayEvent::Autostart),
         _ => {
             let percent = id.strip_prefix(TRANSPARENCY)?.parse().ok()?;
             Some(TrayEvent::Transparency(percent))

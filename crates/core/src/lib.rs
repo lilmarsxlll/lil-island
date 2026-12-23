@@ -6,7 +6,7 @@ pub mod state;
 
 pub use config::Config;
 pub use model::{
-    Account, Command, Controls, Cover, Event, MediaSession, MediaSnapshot, Notification,
-    PlaybackStatus, SourceId, Volume,
+    Account, BARS, Bars, Command, Controls, Cover, Event, MediaSession, MediaSnapshot,
+    Notification, PlaybackStatus, SourceId, Volume,
 };
 pub use state::{IslandState, View};

@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 /// Ближайший готовый размер, который не меньше обложки в UI.
-const COVER_SIZE: &str = "200x200";
+const COVER_SIZE: &str = "400x400";
 /// Насколько длительность в каталоге может отличаться от той, что сообщил плеер.
 const DURATION_GAP_MS: u64 = 3000;
 
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn cover_belongs_to_the_same_title_and_artist() {
-        let right = "https://avatars.yandex.net/get-music-content/1/right/200x200";
+        let right = "https://avatars.yandex.net/get-music-content/1/right/400x400";
         for (title, artist) in [
             ("Маяк", "Артист"),
             ("МАЯК (Remix)", "Гость, Артист"),

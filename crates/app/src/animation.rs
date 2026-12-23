@@ -10,6 +10,8 @@ const SECONDS_PER_STEP: f32 = 0.025;
 const FADE_SHARE: f32 = 0.6;
 /// То же самое для ползунка громкости под мышью: он маленький и должен отвечать быстрее островка.
 const FOCUS_SHARE: f32 = 0.6;
+/// То же самое для таймлайна после перемотки и смены трека.
+const PROGRESS_SHARE: f32 = 1.0;
 /// После простоя egui может сообщить большой шаг, и анимация пропустила бы начало.
 const MAX_STEP: f32 = 0.1;
 
@@ -94,6 +96,37 @@ impl Focus {
     /// Во сколько раз каждый ползунок толще обычного.
     pub fn scales(&self) -> [f32; 2] {
         (self.0.value / Self::NORMAL).into()
+    }
+}
+
+/// Доля проигранного на таймлайне. После перемотки и смены трека едет к новому месту, а не прыгает.
+#[derive(Clone)]
+pub struct Progress {
+    target: f32,
+    /// Насколько показанное отстает от настоящего, в тысячных долях полосы. Нужна только ось X.
+    gap: Glide,
+}
+
+impl Progress {
+    const UNIT: f32 = 1000.0;
+
+    pub fn new(value: f32) -> Self {
+        Self {
+            target: value,
+            gap: Glide::new(Vec2::ZERO),
+        }
+    }
+
+    /// `seconds` это длительность анимации размера. Возвращает долю, которую надо показать.
+    pub fn step(&mut self, target: f32, dt: f32, seconds: f32) -> f32 {
+        self.gap.value.x += (self.target - target) * Self::UNIT;
+        self.target = target;
+        self.gap.step(dt, seconds * PROGRESS_SHARE);
+        (target + self.gap.value.x / Self::UNIT).clamp(0.0, 1.0)
+    }
+
+    pub fn settled(&self) -> bool {
+        self.gap.settled()
     }
 }
 
@@ -207,6 +240,30 @@ mod tests {
         assert!(!run(Some(1), 0.5, 50).1);
         assert_eq!(run(Some(1), 1.0 / 60.0, 0), ([0.6, 2.0], true));
         assert_eq!(run(None, 1.0 / 60.0, 0), ([1.0, 1.0], true));
+    }
+
+    #[test]
+    fn timeline_glides_after_a_jump_and_keeps_up_with_the_music() {
+        let run = |progress: &mut Progress, target, frames, smoothness| {
+            (0..frames)
+                .map(|_| progress.step(target, 1.0 / 60.0, seconds(smoothness)))
+                .collect::<Vec<_>>()
+        };
+        // Сменился трек.
+        let mut progress = Progress::new(0.7);
+        let shown = run(&mut progress, 0.0, 60, 20);
+        assert!(shown[0] > 0.6 && shown[10] < 0.5, "{shown:?}");
+        assert!(shown.is_sorted_by(|a, b| a >= b), "{shown:?}");
+        assert_eq!((shown[59], progress.settled()), (0.0, true));
+        assert_eq!(run(&mut progress, 0.5, 1, 0), [0.5]);
+
+        // Трек просто играет: от настоящей позиции не отстаем.
+        let mut progress = Progress::new(0.0);
+        for frame in 0..600 {
+            let target = frame as f32 / 60.0 / 180.0;
+            let shown = progress.step(target, 1.0 / 60.0, seconds(20));
+            assert!((shown - target).abs() < 0.002, "{shown} {target}");
+        }
     }
 
     #[test]

@@ -13,8 +13,10 @@ use island_core::Command;
 use crate::{Emitter, favorites};
 
 mod account;
+pub(crate) mod autostart;
 mod http;
 pub(crate) mod indicator;
+mod loopback;
 mod media;
 mod mixer;
 pub(crate) mod monitors;
@@ -24,6 +26,12 @@ mod volume;
 mod volume_keys;
 
 pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
+    // Отладочная сборка не должна подменять собой установленную.
+    if !cfg!(debug_assertions)
+        && let Err(error) = autostart::refresh()
+    {
+        tracing::warn!(%error, "автозапуск не обновлен");
+    }
     let (media, media_inbox) = channel();
     let media_outbox = media.clone();
     let (volume, volume_inbox) = channel();
@@ -53,8 +61,19 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     let volume_outbox = volume.clone();
     let volume_emitter = emitter.clone();
     let volume_media = media.clone();
+    let (loopback, loopback_inbox) = channel();
     start("volume", move || {
-        volume::run(&volume_emitter, volume_outbox, &volume_inbox, &volume_media)
+        volume::run(
+            &volume_emitter,
+            volume_outbox,
+            &volume_inbox,
+            &volume_media,
+            &loopback,
+        )
+    });
+    let loopback_emitter = emitter.clone();
+    start("loopback", move || {
+        loopback::run(&loopback_emitter, &loopback_inbox)
     });
     let keys = volume.clone();
     start("volume_keys", move || volume_keys::run(keys));
@@ -69,6 +88,8 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
                 Command::SetSourceVolume(id, level) => {
                     volume.send(volume::Message::SetSource(id, level)).is_ok()
                 }
+                // Какой процесс играет, знает поток громкости.
+                Command::Listen(id) => volume.send(volume::Message::Listen(id)).is_ok(),
                 Command::CatchVolumeKeys(catch) => {
                     volume_keys::catch(catch);
                     indicator::enable(catch);

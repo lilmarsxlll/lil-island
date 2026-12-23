@@ -22,7 +22,7 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{PCWSTR, Result, implement_decl};
 
 use super::mixer::Mixer;
-use super::{indicator, media};
+use super::{indicator, loopback, media};
 use crate::Emitter;
 
 /// На сколько процентов меняет громкость одно нажатие клавиши, столько же и у самой Windows.
@@ -40,6 +40,8 @@ pub(super) enum Message {
     IndicatorHidden,
     /// Пользователь двигает ползунок источника.
     SetSource(SourceId, f32),
+    /// Чей звук нужен визуализатору. `None`, если он не нужен.
+    Listen(Option<SourceId>),
     /// Новый список источников и их AppUserModelId.
     Sources(Vec<(SourceId, String)>),
     /// Громкость поменялась: из-за нас, клавиш или другой программы.
@@ -55,6 +57,7 @@ pub(super) fn run(
     outbox: Sender<Message>,
     inbox: &Receiver<Message>,
     media: &Sender<media::Message>,
+    loopback: &Sender<loopback::Message>,
 ) -> Result<()> {
     let device_listener: IMMNotificationClient = DeviceListener(outbox.clone()).into();
     // SAFETY: COM инициализирован в этом потоке, обработчик живет до конца функции.
@@ -69,6 +72,8 @@ pub(super) fn run(
     mixer.reload(&devices);
     let mut reported = Vec::new();
     let mut show = false;
+    let mut listen_to: Option<SourceId> = None;
+    let mut target = None;
     loop {
         match output.as_ref().map(Output::read) {
             Some(Ok(volume)) => {
@@ -90,6 +95,17 @@ pub(super) fn run(
             // Ошибка значит, что медиа не работает, показывать громкость негде.
             let _ = media.send(media::Message::Volumes(volumes.clone()));
             reported = volumes;
+        }
+
+        // Источник начал играть или сменил процесс.
+        let new_target = listen_to.as_ref().map(|id| match mixer.process_id(id) {
+            Some(process) => loopback::Target::Process(process),
+            None => loopback::Target::Device,
+        });
+        if new_target != target {
+            target = new_target;
+            // Ошибка значит, что визуализатор не работает, остальному это не мешает.
+            let _ = loopback.send(loopback::Message::Listen(target));
         }
 
         // Канал не закроется: один отправитель хранится в `device_listener`.
@@ -115,6 +131,7 @@ pub(super) fn run(
                 Message::SetSource(id, value) => {
                     source_levels.insert(id, value);
                 }
+                Message::Listen(id) => listen_to = id,
                 Message::Sources(sources) => {
                     mixer.set_sources(sources);
                     // Источник мог закрыться и открыться снова, тогда медиа ждет ответа.
@@ -124,6 +141,9 @@ pub(super) fn run(
                 Message::SessionsChanged => sessions_changed = true,
                 Message::DeviceChanged => device_changed = true,
             }
+        }
+        if device_changed {
+            let _ = loopback.send(loopback::Message::DeviceChanged);
         }
         if device_changed || output.is_none() {
             output = open(&devices, &outbox);

@@ -5,67 +5,97 @@ use std::ops::RangeInclusive;
 use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Ui, pos2, vec2};
 use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
-use crate::animation::Focus;
+use crate::animation::{Focus, Progress};
 
 use super::icons::Icon;
-use super::{Action, Frame, cover, format_time, icons, shadow, text, text_with_shadow, track_bar};
+use super::{
+    Action, Frame, cover, format_time, icons, shadow, text, text_with_shadow, track_bar, visualizer,
+};
 
 /// Какие размеры можно выбрать в окне настроек, до умножения на масштаб.
 pub const EXPANDED_WIDTH: RangeInclusive<f32> = 340.0..=700.0;
 pub const EXPANDED_HEIGHT: RangeInclusive<f32> = 150.0..=300.0;
 
-/// Где стоят строки. Все в единицах до умножения на масштаб, `y` отсчитываются от верха `area`.
+/// Отступ содержимого от краев островка, около половины сантиметра.
+const MARGIN: f32 = 19.0;
+
+/// Где что стоит. Все в единицах до умножения на масштаб и отсчитывается от левого верхнего угла
+/// `area`.
+///
+/// Сверху слева обложка, справа от нее столбец с текстом, таймлайном и кнопками, а под ними во всю
+/// ширину нижняя строка: источники и громкость. В низком окне столбцу не хватает места на кнопки, они
+/// уходят в нижнюю строку, а источники из нее в столбец.
 #[derive(Clone, Copy)]
 struct Layout {
     area: Rect,
+    /// Сторона обложки.
+    cover: f32,
+    /// Левый край столбца.
+    column: f32,
     timeline: f32,
-    /// Середина строки с кнопками и громкостью.
+    /// Кнопки стоят в столбце, время под таймлайном, источники в нижней строке.
+    tall: bool,
+    /// Середина строки с кнопками.
     controls: f32,
-    /// Источники стоят справа от артиста, а не отдельной строкой внизу.
-    sources_in_header: bool,
-    /// Насколько строка шире обычной.
-    spare_width: f32,
+    /// Середина нижней строки.
+    bottom: f32,
+    /// Левый край ползунков громкости.
+    volumes: f32,
 }
 
 impl Layout {
-    /// Место внутри островка размером 380x196.
-    const WIDTH: f32 = 332.0;
-    const HEIGHT: f32 = 160.0;
-    /// Если высоты меньше, отдельная строка для источников не помещается.
-    const FOUR_ROWS: f32 = 144.0;
-    /// Меньше этого места три строки уже не занимают.
-    const THREE_ROWS: f32 = 114.0;
+    /// Ширина места внутри островка размера 380x196.
+    const WIDTH: f32 = 380.0 - 2.0 * MARGIN;
+    /// Если высоты меньше, кнопки в столбец не помещаются.
+    const TALL: f32 = 140.0;
+    /// Высота нижней строки и промежуток над ней.
+    const BOTTOM: f32 = 38.0;
+    const GAP: f32 = 10.0;
+    /// Между обложкой и столбцом.
+    const COLUMN_GAP: f32 = 14.0;
+    /// Уже столбец не бывает: в высоком окне в нем стоят кнопки, а в низком источники.
+    const TALL_COLUMN: f32 = 178.0;
+    const LOW_COLUMN: f32 = 224.0;
 
     fn new(area: Rect, scale: f32) -> Self {
-        let height = area.height() / scale;
-        let sources_in_header = height < Self::FOUR_ROWS;
-        let (timeline, controls) = if sources_in_header {
-            let spare = (height - Self::THREE_ROWS).max(0.0);
-            (57.0 + spare / 3.0, 90.0 + spare * 2.0 / 3.0)
+        let [width, height] = (area.size() / scale).into();
+        let tall = height >= Self::TALL;
+        let column = if tall {
+            Self::TALL_COLUMN
         } else {
-            let spare = height - Self::HEIGHT;
-            // Лишнее место делится между строками поровну, а сжимать первый промежуток почти
-            // некуда: над таймлайном обложка.
-            let (first, both) = if spare > 0.0 {
-                (1.0 / 3.0, 2.0 / 3.0)
-            } else {
-                (7.0 / 16.0, 0.5)
-            };
-            (62.0 + spare * first, 96.0 + spare * both)
+            Self::LOW_COLUMN
+        };
+        // В широком окне обложку ограничивает высота, в узком и высоком ширина.
+        let cover = (height - Self::BOTTOM - Self::GAP)
+            .min(width - column - Self::COLUMN_GAP)
+            .max(0.0);
+        let (timeline, controls, bottom) = if tall {
+            // При обычном размере обложка 110. Лишнее делится между строками столбца.
+            let spare = cover - 110.0;
+            let bottom = (cover + Self::GAP + height) / 2.0;
+            (57.0 + spare * 4.0 / 9.0, 97.0 + spare * 8.0 / 9.0, bottom)
+        } else {
+            let bottom = height - Self::BOTTOM / 2.0;
+            // Посередине между источниками и низом обложки.
+            ((44.0 + cover) / 2.0, bottom, bottom)
         };
         Self {
             area,
+            cover,
+            column: cover + Self::COLUMN_GAP,
             timeline,
+            tall,
             controls,
-            sources_in_header,
-            spare_width: (area.width() / scale - Self::WIDTH).max(0.0),
+            bottom,
+            // Широкому окну ползунки отдают половину лишнего места.
+            volumes: 190.0 + (width - Self::WIDTH).max(0.0) / 2.0,
         }
     }
 }
 
 pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
     let s = frame.scale;
-    let area = rect.shrink2(vec2(24.0, 18.0) * s);
+    let area = rect.shrink(MARGIN * s);
     let layout = Layout::new(area, s);
 
     text(
@@ -98,49 +128,62 @@ pub fn show(ui: &mut Ui, frame: &Frame<'_>, rect: Rect) -> Option<Action> {
     action.or(volumes(ui, frame, &layout))
 }
 
-/// Обложка, название, артист и источники. Источники здесь, потому что в низком окне они делят строку
-/// с артистом.
+/// Обложка, название, артист, визуализатор и источники. Источники здесь, потому что в низком окне они
+/// делят строку с артистом.
 fn header(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout) -> Option<Action> {
     let s = frame.scale;
     let area = layout.area;
-    let place = Rect::from_min_size(area.min, vec2(44.0, 44.0) * s);
-    cover(ui, frame, place, 10.0 * s, Color32::WHITE);
+    let place = Rect::from_min_size(area.min, vec2(layout.cover, layout.cover) * s);
+    // Скругление повторяет угол самого островка.
+    cover(ui, frame, place, 14.0 * s, Color32::WHITE);
 
-    let left = place.right() + 12.0 * s;
-    let width = area.right() - 52.0 * s - left;
-    let (row, align) = if layout.sources_in_header {
+    let left = area.left() + layout.column * s;
+    // Справа сверху стоят часы. Визуализатор под ними, между названием и временем трека, а в низком
+    // окне там источники, и он стоит слева от часов.
+    let beside_clock = area.right() - 52.0 * s;
+    let bars_right_center = if layout.tall {
+        pos2(area.right(), area.top() + 33.0 * s)
+    } else {
+        pos2(beside_clock, area.top() + 9.0 * s)
+    };
+    let bars_size = vec2(44.0, if layout.tall { 22.0 } else { 18.0 }) * s;
+    let bars = Align2::RIGHT_CENTER.anchor_size(bars_right_center, bars_size);
+    visualizer::paint(ui.painter(), bars, frame.state.bars(), frame.palette);
+
+    let (row, align) = if layout.tall {
+        let min = pos2(area.left(), area.top() + (layout.bottom - 13.0) * s);
+        let size = vec2(layout.volumes - 6.0, 26.0) * s;
+        (Rect::from_min_size(min, size), Align::Min)
+    } else {
         // Артисту всегда остается хотя бы немного места.
-        let min = pos2(left + 56.0 * s, area.top() + 22.0 * s);
+        let min = pos2(left + 44.0 * s, area.top() + 22.0 * s);
         let max = pos2(area.right(), area.top() + 44.0 * s);
         (Rect::from_min_max(min, max), Align::Max)
-    } else {
-        let min = pos2(area.left(), area.bottom() - 26.0 * s);
-        (Rect::from_min_max(min, area.max), Align::Min)
     };
     let (taken, action) = sources(ui, frame, session, row, align);
-    let artist_width = if layout.sources_in_header {
-        taken - 10.0 * s - left
+    let (title_right, artist_right) = if layout.tall {
+        (beside_clock, bars.left() - 10.0 * s)
     } else {
-        width
+        (bars.left() - 10.0 * s, taken - 10.0 * s)
     };
 
     text(
         ui.painter(),
-        pos2(left, area.top() + 2.0 * s),
+        pos2(left, area.top()),
         Align2::LEFT_TOP,
         session.display_title(),
         16.0 * s,
         frame.palette.text,
-        width,
+        title_right - left,
     );
     text(
         ui.painter(),
-        pos2(left, area.top() + 24.0 * s),
+        pos2(left, area.top() + 22.0 * s),
         Align2::LEFT_TOP,
         &session.artist,
         13.0 * s,
         frame.palette.text_muted,
-        artist_width,
+        artist_right - left,
     );
     action
 }
@@ -150,27 +193,39 @@ fn timeline(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     let area = layout.area;
     let y = area.top() + layout.timeline * s;
     let focus = Growth::load(ui, "timeline_focus");
+    let left = area.left() + layout.column * s;
+    // В высоком окне время стоит под полосой, а в низком по бокам от нее.
+    let (side, times) = if layout.tall {
+        (0.0, y + 14.0 * s)
+    } else {
+        (44.0 * s, y)
+    };
     let bar = |half: f32| {
         Rect::from_min_max(
-            pos2(area.left() + 44.0 * s, y - half),
-            pos2(area.right() - 44.0 * s, y + half),
+            pos2(left + side, y - half),
+            pos2(area.right() - side, y + half),
         )
     };
     let duration = session.duration.unwrap_or_default();
-    let progress = session.progress_at(frame.now).unwrap_or(0.0);
+    let motion = Motion::load(ui, session.progress_at(frame.now).unwrap_or(0.0), frame);
     let enabled = session.controls.seek && !duration.is_zero();
+    let place = bar(3.0 * s * focus.scales()[0]);
     let output = track_bar::show_with_hit(
         ui,
         "timeline",
-        bar(3.0 * s * focus.scales()[0]),
+        place,
         // Не зависит от толщины, как и у громкости.
         bar(3.0 * s + 8.0),
-        progress,
+        motion.shown,
         enabled,
         frame.palette,
     );
     // Полоса, которую нельзя тянуть, под мышью не растет.
     focus.save(ui, frame, (enabled && output.active).then_some(0));
+    let playing = session.status == PlaybackStatus::Playing;
+    let pointed = output.dragged.or(output.released);
+    shine(ui, frame, place, pointed.unwrap_or(motion.shown), playing);
+    motion.save(ui, pointed);
 
     // Пока ползунок тянут, показываем время под курсором.
     let position = match output.dragged {
@@ -181,7 +236,7 @@ fn timeline(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
         let color = frame.palette.text_muted;
         text(
             ui.painter(),
-            pos2(x, y),
+            pos2(x, times),
             anchor,
             &value,
             12.0 * s,
@@ -191,13 +246,72 @@ fn timeline(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     };
     // Без длительности (радио, стримы) позиция ничего не говорит.
     if !duration.is_zero() {
-        label(area.left(), Align2::LEFT_CENTER, format_time(position));
+        label(left, Align2::LEFT_CENTER, format_time(position));
         label(area.right(), Align2::RIGHT_CENTER, format_time(duration));
     }
 
     let fraction = output.released?;
     let target = duration.mul_f32(fraction);
     Some(Action::Command(Command::Seek(session.id.clone(), target)))
+}
+
+/// Блик на таймлайне, пока трек играет. Без анимаций его нет.
+fn shine(ui: &Ui, frame: &Frame<'_>, place: Rect, value: f32, playing: bool) {
+    /// За сколько секунд блик проходит полосу.
+    const PERIOD: f64 = 2.4;
+    if frame.animation == 0.0 {
+        return;
+    }
+    // На паузе блик не обрывается, а гаснет.
+    let strength = ui.ctx().animate_bool_with_time(
+        ui.scope_id().with("shine"),
+        playing,
+        frame.animation.min(0.5),
+    );
+    if strength > 0.0 {
+        let phase = (ui.input(|input| input.time) / PERIOD).fract() as f32;
+        let half = 26.0 * frame.scale;
+        track_bar::shine(ui.painter(), place, value, phase, half, strength * 0.65);
+        ui.request_repaint();
+    }
+}
+
+/// Движение таймлайна, которое хранится между кадрами.
+struct Motion {
+    id: Id,
+    progress: Progress,
+    shown: f32,
+}
+
+impl Motion {
+    fn load(ui: &Ui, target: f32, frame: &Frame<'_>) -> Self {
+        let id = ui.scope_id().with("timeline_progress");
+        let now = ui.ctx().cumulative_frame_nr();
+        let mut progress = ui
+            .data(|data| data.get_temp::<(u64, Progress)>(id))
+            // Островок только что раскрыли: старое место уже ничего не значит.
+            .filter(|(seen, _)| seen + 1 >= now)
+            .map_or_else(|| Progress::new(target), |(_, progress)| progress);
+        let dt = ui.input(|input| input.stable_dt);
+        let shown = progress.step(target, dt, frame.animation);
+        Self {
+            id,
+            progress,
+            shown,
+        }
+    }
+
+    /// `pointed` это место под мышью: пока полосу тянут, показано оно, и дальше едем уже с него.
+    fn save(mut self, ui: &Ui, pointed: Option<f32>) {
+        if let Some(value) = pointed {
+            self.progress = Progress::new(value);
+        }
+        if !self.progress.settled() {
+            ui.request_repaint();
+        }
+        let seen = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|data| data.insert_temp(self.id, (seen, self.progress)));
+    }
 }
 
 fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout) -> Option<Action> {
@@ -210,8 +324,14 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     let can = session.controls;
     let color = frame.palette.text;
     let mut command = None;
-    // Сердечко остается под обложкой, а кнопки стоят посередине между ним и громкостью.
-    let shift = layout.spare_width / 4.0;
+    // Сердечко у левого края, а кнопки посередине столбца. В низком окне они в нижней строке,
+    // посередине между сердечком и громкостью.
+    let (heart, toggle) = if layout.tall {
+        let right = layout.area.width() / s;
+        (layout.column + 9.0, (layout.column + right) / 2.0)
+    } else {
+        (12.0, layout.volumes / 2.0 + 9.0)
+    };
 
     if let Some(favorite) = session.favorite {
         let color = if favorite {
@@ -219,14 +339,14 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
         } else {
             frame.palette.text_muted
         };
-        if button(ui, "favorite", at(12.0, 18.0), color, true, icons::heart) {
+        if button(ui, "favorite", at(heart, 18.0), color, true, icons::heart) {
             command = Some(Command::SetFavorite(id.clone(), !favorite));
         }
     }
     if button(
         ui,
         "previous",
-        at(60.0 + shift, 16.0),
+        at(toggle - 44.0, 16.0),
         color,
         can.previous,
         icons::previous,
@@ -238,20 +358,13 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     } else {
         icons::play
     };
-    if button(
-        ui,
-        "toggle",
-        at(104.0 + shift, 22.0),
-        color,
-        can.toggle,
-        icon,
-    ) {
+    if button(ui, "toggle", at(toggle, 22.0), color, can.toggle, icon) {
         command = Some(Command::TogglePlayPause(id.clone()));
     }
     if button(
         ui,
         "next",
-        at(148.0 + shift, 16.0),
+        at(toggle + 44.0, 16.0),
         color,
         can.next,
         icons::next,
@@ -293,7 +406,7 @@ impl Growth {
 }
 
 /// На сколько каждый из двух ползунков громкости отодвинут от середины строки.
-const VOLUME_SHIFT: f32 = 15.0;
+const VOLUME_SHIFT: f32 = 11.0;
 /// Насколько дальше середины ползунок громкости отвечает на мышь. К соседу это место доходит до
 /// середины строки, чтобы между ползунками не было мертвой полосы.
 const VOLUME_HIT: f32 = 11.0;
@@ -303,7 +416,7 @@ fn volumes(ui: &Ui, frame: &Frame<'_>, layout: &Layout) -> Option<Action> {
     let session = frame.state.active_session();
     let source = session.and_then(|s| Some((&s.id, s.volume?)));
     let system = frame.state.volume();
-    // Два ползунка стоят друг над другом, а один по центру строки с кнопками.
+    // Два ползунка стоят друг над другом, а один по центру нижней строки.
     let both = source.is_some() && system.is_some();
     let shift = if both { VOLUME_SHIFT } else { 0.0 };
 
@@ -349,7 +462,7 @@ fn volumes(ui: &Ui, frame: &Frame<'_>, layout: &Layout) -> Option<Action> {
 struct VolumeRow {
     name: &'static str,
     icon: Icon,
-    /// Сдвиг вниз от середины строки с кнопками.
+    /// Сдвиг вниз от середины нижней строки.
     shift: f32,
     /// Во сколько раз ползунок толще обычного.
     scale: f32,
@@ -365,9 +478,8 @@ impl VolumeRow {
     ) -> track_bar::Output {
         let s = frame.scale;
         let area = layout.area;
-        let middle = area.top() + layout.controls * s;
-        // Широкому окну ползунки отдают половину лишнего места.
-        let left = area.left() + (190.0 + layout.spare_width / 2.0) * s;
+        let middle = area.top() + layout.bottom * s;
+        let left = area.left() + layout.volumes * s;
         let y = middle + self.shift * s;
         // Значок меняется вчетверо слабее дорожки, иначе он выглядел бы огромным.
         let side = 14.0 * s * (1.0 + (self.scale - 1.0) * 0.25);
@@ -475,33 +587,52 @@ mod tests {
     use super::*;
 
     fn layout(width: f32, height: f32, scale: f32) -> Layout {
-        let size = vec2(width - 48.0, height - 36.0) * scale;
-        Layout::new(Rect::from_min_size(Pos2::ZERO, size), scale)
+        let size = vec2(width, height) - vec2(MARGIN, MARGIN) * 2.0;
+        Layout::new(Rect::from_min_size(Pos2::ZERO, size * scale), scale)
     }
 
     #[test]
-    fn usual_size_looks_as_before() {
+    fn cover_takes_more_than_half_of_the_usual_height() {
         for scale in [1.0, 2.0] {
             let layout = layout(380.0, 196.0, scale);
-            assert_eq!((layout.timeline, layout.controls), (62.0, 96.0));
-            assert!(!layout.sources_in_header);
-            assert_eq!(layout.spare_width, 0.0);
+            assert!(layout.tall);
+            assert_eq!(layout.cover, 110.0);
+            assert_eq!((layout.timeline, layout.controls), (57.0, 97.0));
         }
     }
 
     #[test]
-    fn rows_do_not_overlap_at_any_height() {
-        for height in *EXPANDED_HEIGHT.start() as i32..=*EXPANDED_HEIGHT.end() as i32 {
-            let height = height as f32;
-            let layout = layout(380.0, height, 1.0);
-            // Обложка до 44, у таймлайна надписи по 7 в обе стороны, у громкости значки до 22.
-            assert!(layout.timeline - 7.0 >= 44.0, "{height}");
-            assert!(layout.controls - 22.0 >= layout.timeline + 3.0, "{height}");
-            let bottom = if layout.sources_in_header { 0.0 } else { 26.0 };
+    fn nothing_overlaps_at_any_size() {
+        let range = |range: RangeInclusive<f32>| *range.start() as i32..=*range.end() as i32;
+        for (width, height) in range(EXPANDED_WIDTH)
+            .step_by(10)
+            .flat_map(|width| range(EXPANDED_HEIGHT).map(move |height| (width, height)))
+        {
+            let size = format!("{width}x{height}");
+            let layout = layout(width as f32, height as f32, 1.0);
+            let area = layout.area;
+            // Столбцу хватает места, а обложке высоты.
             assert!(
-                layout.controls + 22.0 <= height - 36.0 - bottom + 1.0,
-                "{height}"
+                area.width() - layout.column >= Layout::TALL_COLUMN - 0.01,
+                "{size}"
             );
+            assert!(layout.cover >= 64.0, "{size}");
+            // Громкость занимает по 19 вверх и вниз от середины нижней строки.
+            assert!(layout.bottom - 19.0 >= layout.cover + 9.9, "{size}");
+            assert!(layout.bottom + 19.0 <= area.height() + 0.01, "{size}");
+            if layout.tall {
+                // Артист кончается на 38, время на 20 ниже таймлайна, кнопка высотой 22.
+                assert!(layout.timeline - 3.0 >= 40.0, "{size}");
+                assert!(
+                    layout.controls - 11.0 >= layout.timeline + 20.0 - 1.0,
+                    "{size}"
+                );
+                assert!(layout.controls + 11.0 <= layout.cover + 1.0, "{size}");
+            } else {
+                // Источники кончаются на 44, время высотой 14 стоит по бокам от таймлайна.
+                assert!(layout.timeline - 7.0 >= 44.0, "{size}");
+                assert!(layout.timeline + 7.0 <= layout.cover + 1.0, "{size}");
+            }
         }
     }
 }
