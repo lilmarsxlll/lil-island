@@ -1,6 +1,6 @@
 //! Окно с ползунком размера островка.
 
-use eframe::egui::Context;
+use eframe::egui::Ui;
 
 use super::Palette;
 use super::slider_window::{Output, Slider};
@@ -15,8 +15,8 @@ pub const SLIDER: Slider = Slider {
 const SIZE_AT_SCALE_ONE: f32 = 20.0;
 
 /// Принимает и возвращает масштаб.
-pub fn show(ctx: &Context, palette: &Palette, scale: f32) -> Output {
-    let output = SLIDER.show(ctx, palette, scale * SIZE_AT_SCALE_ONE);
+pub fn show(ui: &mut Ui, palette: &Palette, scale: f32) -> Output {
+    let output = SLIDER.show(ui, palette, scale * SIZE_AT_SCALE_ONE);
     Output {
         value: output.value.map(|size| size / SIZE_AT_SCALE_ONE),
         ..output

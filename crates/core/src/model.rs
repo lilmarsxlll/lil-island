@@ -6,6 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 /// Источник медиа. В Windows это AppUserModelId, например `Spotify.exe`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SourceId(pub String);
@@ -134,7 +136,7 @@ pub struct Notification {
 }
 
 /// Вход в Яндекс Музыку. Без него сердечка нет.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Account {
     #[default]
     SignedOut,

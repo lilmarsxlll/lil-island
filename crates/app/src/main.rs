@@ -1,15 +1,18 @@
 // Без консольного окна в релизе.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use eframe::egui::ViewportBuilder;
 use island_platform::Backend;
+use settings_window::Page;
 use tracing_subscriber::EnvFilter;
 
 mod animation;
 mod app;
 mod placement;
 mod settings;
+mod settings_app;
+mod settings_window;
 mod tray_icon;
 mod ui;
 
@@ -25,11 +28,18 @@ fn run() -> Result<()> {
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| EnvFilter::new("warn,lil_island=info,island_platform=info")),
         )
+        // В stdout окно настроек пишет ответы островку.
+        .with_writer(std::io::stderr)
         .init();
 
-    let backend = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let backend = match args.next().as_deref() {
         None => Backend::default(),
         Some("demo") => Backend::Demo,
+        Some(settings_window::ARGUMENT) => {
+            let page = args.next().and_then(|name| Page::from_name(&name));
+            return settings_app::run(page.context("неизвестное окно настроек")?);
+        }
         Some(other) => bail!("неизвестный аргумент {other:?}, доступен только demo"),
     };
     let config = settings::load()?;

@@ -1,7 +1,7 @@
 //! Окно виджета: события платформы, наведение, перетаскивание, размер, положение.
 
-use std::mem;
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike as _};
@@ -9,6 +9,7 @@ use eframe::egui::{
     ColorImage, Context, CornerRadius, CursorIcon, PointerButton, Pos2, Rect, Sense, TextureFilter,
     TextureHandle, TextureId, TextureOptions, Ui, Vec2, ViewportCommand, Visuals, pos2,
 };
+use island_core::config::Colors;
 use island_core::{Command, Config, Cover, IslandState, PlaybackStatus, View};
 use island_platform::tray::{Tray, TrayEvent};
 use island_platform::{Backend, Monitor, Platform};
@@ -16,15 +17,9 @@ use island_platform::{Backend, Monitor, Platform};
 use crate::animation::{self, Fade, Glide};
 use crate::placement;
 use crate::settings;
+use crate::settings_window::{Page, Request, Values, Windows};
 use crate::tray_icon;
-use crate::ui::slider_window::Slider;
-use crate::ui::{self, Action, Palette, account_window, color_window, size_window};
-
-const ANIMATION_SLIDER: Slider = Slider {
-    title: "Анимации",
-    label: "Плавность",
-    range: 0.0..=50.0,
-};
+use crate::ui::{self, Action, Palette};
 
 /// Тень островка целиком помещается в прозрачные поля окна, см. `placement::PADDING`.
 const SHADOW_BLUR: f32 = 18.0;
@@ -39,14 +34,7 @@ pub struct App {
     /// `None`, если трея в системе нет.
     tray: Option<Tray>,
     visible: bool,
-    /// Открыто ли окно с размером островка.
-    size_window: bool,
-    /// Открыто ли окно с плавностью анимаций.
-    animation_window: bool,
-    /// Какой цвет выбран в окне с цветами. `None`, если окно закрыто.
-    color_window: Option<color_window::Target>,
-    /// Открыто ли окно со входом в Яндекс Музыку.
-    account_window: bool,
+    windows: Windows,
     size: Glide,
     fade: Fade,
     /// Размер окна, который мы запросили последним.
@@ -74,6 +62,7 @@ impl App {
         )
         .inspect_err(|error| tracing::warn!(%error, "значок в трее не создан"))
         .ok();
+        let ctx = cc.egui_ctx.clone();
         // egui просит для окна без рамки тень, а из-за нее над окном остается полоска в пиксель.
         #[cfg(windows)]
         if let Some(window) = cc.winit_window() {
@@ -86,10 +75,7 @@ impl App {
             monitors: island_platform::monitors(),
             tray,
             visible: true,
-            size_window: false,
-            animation_window: false,
-            color_window: None,
-            account_window: false,
+            windows: Windows::new(move || ctx.request_repaint()),
             fade: Fade::new(View::Clock),
             size: Glide::new(Vec2::from(config.size.clock) * config.size.scale),
             window: placement::window_size(config.size.clock, config.size.scale),
@@ -203,42 +189,17 @@ impl App {
 
     fn handle_tray(&mut self, ctx: &Context) {
         let Some(tray) = &self.tray else { return };
+        let mut page = None;
         while let Ok(event) = tray.events.try_recv() {
             match event {
                 TrayEvent::Toggle => {
                     self.visible = !self.visible;
                     show_island(ctx, tray, &self.platform, self.visible);
                 }
-                TrayEvent::Size | TrayEvent::Animation | TrayEvent::Color | TrayEvent::Account => {
-                    // Размер, анимации и цвет подбирают на глаз, а при скрытом островке остальные
-                    // окна и не рисуются.
-                    if !self.visible {
-                        self.visible = true;
-                        show_island(ctx, tray, &self.platform, true);
-                    }
-                    let (was_open, id) = match event {
-                        TrayEvent::Size => (
-                            mem::replace(&mut self.size_window, true),
-                            size_window::SLIDER.id(),
-                        ),
-                        TrayEvent::Animation => (
-                            mem::replace(&mut self.animation_window, true),
-                            ANIMATION_SLIDER.id(),
-                        ),
-                        TrayEvent::Account => (
-                            mem::replace(&mut self.account_window, true),
-                            account_window::id(),
-                        ),
-                        _ => {
-                            let was_open = self.color_window.is_some();
-                            self.color_window.get_or_insert_default();
-                            (was_open, color_window::id())
-                        }
-                    };
-                    if was_open {
-                        ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
-                    }
-                }
+                TrayEvent::Size => page = Some(Page::Size),
+                TrayEvent::Animation => page = Some(Page::Animation),
+                TrayEvent::Color => page = Some(Page::Color),
+                TrayEvent::Account => page = Some(Page::Account),
                 TrayEvent::Transparency(percent) => {
                     tray.set_transparency(percent);
                     self.config.colors.transparency = percent;
@@ -249,86 +210,71 @@ impl App {
                 TrayEvent::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
+        let Some(page) = page else { return };
+        // Размер, анимации и цвет подбирают на глаз.
+        if !self.visible && page != Page::Account {
+            self.visible = true;
+            show_island(ctx, tray, &self.platform, true);
+        }
+        self.open_settings(page);
     }
 
-    fn show_size_window(&mut self, ctx: &Context) {
-        if !self.size_window {
-            return;
-        }
-        let output = size_window::show(ctx, &self.palette, self.config.size.scale);
-        if let Some(scale) = output.value {
-            self.config.size.scale = scale;
-        }
-        if output.released
-            && let Err(error) = settings::save_scale(self.config.size.scale)
-        {
-            tracing::warn!("размер островка не сохранен: {error:#}");
-        }
-        self.size_window = !output.closed;
-        if output.value.is_some() || output.closed {
-            // Окно закроется, когда его не покажут в следующем кадре.
-            ctx.request_repaint();
-        }
-    }
-
-    fn show_animation_window(&mut self, ctx: &Context) {
-        if !self.animation_window {
-            return;
-        }
-        let smoothness = &mut self.config.behavior.animation;
-        let output = ANIMATION_SLIDER.show(ctx, &self.palette, f32::from(*smoothness));
-        if let Some(value) = output.value {
-            *smoothness = value as u8;
-        }
-        if output.released
-            && let Err(error) = settings::save_animation(*smoothness)
-        {
-            tracing::warn!("плавность анимаций не сохранена: {error:#}");
-        }
-        self.animation_window = !output.closed;
-        if output.value.is_some() || output.closed {
-            ctx.request_repaint();
+    /// Открывает окно настроек или выводит вперед уже открытое.
+    fn open_settings(&mut self, page: Page) {
+        if let Err(error) = self.windows.open(page, &self.values()) {
+            tracing::error!(?page, %error, "окно настроек не открылось");
+            // Окно с ошибкой ждет ответа, а островок ждать не должен.
+            thread::spawn(move || {
+                island_platform::show_error(&format!("Окно настроек не открылось: {error}"));
+            });
         }
     }
 
-    fn show_color_window(&mut self, ctx: &Context) {
-        let Some(target) = &mut self.color_window else {
-            return;
+    fn values(&self) -> Values {
+        Values {
+            colors: self.config.colors.clone(),
+            scale: self.config.size.scale,
+            animation: self.config.behavior.animation,
+            account: self.state.account().clone(),
+        }
+    }
+
+    fn handle_windows(&mut self) {
+        while let Ok((page, request)) = self.windows.requests.try_recv() {
+            match request {
+                Request::Scale(scale) => self.config.size.scale = scale,
+                Request::Animation(smoothness) => self.config.behavior.animation = smoothness,
+                Request::Colors(colors) => {
+                    self.config.colors = Colors {
+                        // Ее меняют в меню трея, окно могло о ней еще не узнать.
+                        transparency: self.config.colors.transparency,
+                        ..colors
+                    };
+                    self.palette = Palette::new(&self.config.colors);
+                }
+                Request::Save => self.save(page),
+                Request::SignIn => self.handle(Action::Command(Command::SignIn)),
+                Request::SignOut => self.handle(Action::Command(Command::SignOut)),
+            }
+        }
+        self.windows.update(&self.values());
+    }
+
+    fn save(&self, page: Page) {
+        let result = match page {
+            Page::Size => settings::save_scale(self.config.size.scale),
+            Page::Animation => settings::save_animation(self.config.behavior.animation),
+            Page::Color => settings::save_colors(&self.config.colors),
+            Page::Account => Ok(()),
         };
-        let output = color_window::show(ctx, target, &mut self.config.colors);
-        if output.changed {
-            self.palette = Palette::new(&self.config.colors);
+        if let Err(error) = result {
+            tracing::warn!(?page, "настройки не сохранены: {error:#}");
         }
-        if output.released {
-            if let Err(error) = settings::save_colors(&self.config.colors) {
-                tracing::warn!("цвета не сохранены: {error:#}");
-            }
-            if let Some(tray) = &self.tray
-                && let Err(error) =
-                    tray.set_icon(tray_icon::draw(&self.config.colors), tray_icon::SIDE)
-            {
-                tracing::warn!(%error, "значок в трее не перекрашен");
-            }
-        }
-        if output.closed {
-            self.color_window = None;
-        }
-        if output.changed || output.closed {
-            ctx.request_repaint();
-        }
-    }
-
-    fn show_account_window(&mut self, ctx: &Context) {
-        if !self.account_window {
-            return;
-        }
-        let output = account_window::show(ctx, self.state.account());
-        if let Some(command) = output.command {
-            self.handle(Action::Command(command));
-        }
-        if output.closed {
-            self.account_window = false;
-            ctx.request_repaint();
+        if page == Page::Color
+            && let Some(tray) = &self.tray
+            && let Err(error) = tray.set_icon(tray_icon::draw(&self.config.colors), tray_icon::SIDE)
+        {
+            tracing::warn!(%error, "значок в трее не перекрашен");
         }
     }
 
@@ -399,6 +345,7 @@ impl eframe::App for App {
             self.state.apply(event, now);
         }
         self.state.tick(now);
+        self.handle_windows();
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
@@ -461,10 +408,6 @@ impl eframe::App for App {
             self.handle(action);
         }
 
-        self.show_size_window(&ctx);
-        self.show_animation_window(&ctx);
-        self.show_color_window(&ctx);
-        self.show_account_window(&ctx);
         ctx.request_repaint_after(self.next_repaint(now));
     }
 }

@@ -3,8 +3,7 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    Align2, CentralPanel, Context, Frame, Rect, Ui, ViewportBuilder, ViewportId,
-    emath::remap_clamp, pos2, vec2,
+    Align2, CentralPanel, Frame, Rect, Ui, ViewportBuilder, emath::remap_clamp, pos2, vec2,
 };
 
 use super::{Palette, text, track_bar};
@@ -21,37 +20,28 @@ pub struct Output {
     pub value: Option<f32>,
     /// Ползунок отпустили, значение пора сохранить.
     pub released: bool,
-    pub closed: bool,
 }
 
 impl Slider {
-    pub fn id(&self) -> ViewportId {
-        ViewportId::from_hash_of(self.title)
-    }
-
-    /// Вызывать каждый кадр, пока окно открыто.
-    pub fn show(&self, ctx: &Context, palette: &Palette, value: f32) -> Output {
-        let builder = ViewportBuilder::default()
+    pub fn window(&self) -> ViewportBuilder {
+        ViewportBuilder::default()
             .with_title(self.title)
             .with_inner_size([320.0, 104.0])
-            .with_resizable(false)
-            .with_maximize_button(false)
-            .with_always_on_top();
-        ctx.show_viewport_immediate(self.id(), builder, |ui, _| {
-            let background = Frame::NONE.fill(palette.background.to_opaque());
-            let output = CentralPanel::default()
-                .frame(background)
-                .show(ui, |ui| self.contents(ui, palette, value))
-                .inner;
-            Output {
-                value: output
-                    .dragged
-                    .or(output.released)
-                    .map(|fraction| self.value_at(fraction)),
-                released: output.released.is_some(),
-                closed: ui.input(|input| input.viewport().close_requested()),
-            }
-        })
+    }
+
+    /// Вызывать каждый кадр.
+    pub fn show(&self, ui: &mut Ui, palette: &Palette, value: f32) -> Output {
+        let output = CentralPanel::default()
+            .frame(Frame::NONE.fill(palette.background.to_opaque()))
+            .show(ui, |ui| self.contents(ui, palette, value))
+            .inner;
+        Output {
+            value: output
+                .dragged
+                .or(output.released)
+                .map(|fraction| self.value_at(fraction)),
+            released: output.released.is_some(),
+        }
     }
 
     fn contents(&self, ui: &Ui, palette: &Palette, value: f32) -> track_bar::Output {

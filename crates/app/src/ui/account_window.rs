@@ -1,49 +1,31 @@
 //! Окно со входом в Яндекс Музыку, открывается из меню трея.
 
-use eframe::egui::{
-    Align2, CentralPanel, Color32, Context, Frame, Rect, Ui, ViewportBuilder, ViewportId, pos2,
-    vec2,
-};
+use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, ViewportBuilder, pos2, vec2};
+use island_core::Account;
 use island_core::config::Colors;
-use island_core::{Account, Command};
 
 use super::{Palette, chip, text};
+use crate::settings_window::Request;
 
 const TITLE: &str = "Яндекс Музыка";
 
-pub struct Output {
-    /// Что пользователь решил делать со входом.
-    pub command: Option<Command>,
-    pub closed: bool,
-}
-
-pub fn id() -> ViewportId {
-    ViewportId::from_hash_of(TITLE)
-}
-
-/// Вызывать каждый кадр, пока окно открыто.
-pub fn show(ctx: &Context, account: &Account) -> Output {
-    let builder = ViewportBuilder::default()
+pub fn window() -> ViewportBuilder {
+    ViewportBuilder::default()
         .with_title(TITLE)
         .with_inner_size([416.0, 176.0])
-        .with_resizable(false)
-        .with_maximize_button(false)
-        .with_always_on_top();
-    // Цвета по умолчанию, как и в окне с цветами: код должен быть виден при любой теме.
-    let palette = Palette::new(&Colors::default());
-    ctx.show_viewport_immediate(id(), builder, |ui, _| {
-        let command = CentralPanel::default()
-            .frame(Frame::NONE.fill(palette.background))
-            .show(ui, |ui| contents(ui, &palette, account))
-            .inner;
-        Output {
-            command,
-            closed: ui.input(|input| input.viewport().close_requested()),
-        }
-    })
 }
 
-fn contents(ui: &Ui, palette: &Palette, account: &Account) -> Option<Command> {
+/// Вызывать каждый кадр. Возвращает, что пользователь решил делать со входом.
+pub fn show(ui: &mut Ui, account: &Account) -> Option<Request> {
+    // Цвета по умолчанию, как и в окне с цветами: код должен быть виден при любой теме.
+    let palette = Palette::new(&Colors::default());
+    CentralPanel::default()
+        .frame(Frame::NONE.fill(palette.background))
+        .show(ui, |ui| contents(ui, &palette, account))
+        .inner
+}
+
+fn contents(ui: &Ui, palette: &Palette, account: &Account) -> Option<Request> {
     let area = ui.max_rect().shrink2(vec2(24.0, 18.0));
     let line = |y: f32, value: &str, size: f32, color: Color32| {
         text(
@@ -83,7 +65,7 @@ fn contents(ui: &Ui, palette: &Palette, account: &Account) -> Option<Command> {
                 13.0,
                 muted,
             );
-            button(0, "Войти").then_some(Command::SignIn)
+            button(0, "Войти").then_some(Request::SignIn)
         }
         Account::Connecting => {
             line(12.0, "Запрашиваем код у Яндекса", 16.0, main);
@@ -99,9 +81,9 @@ fn contents(ui: &Ui, palette: &Palette, account: &Account) -> Option<Command> {
             );
             line(68.0, url, 13.0, main);
             if button(0, "Открыть страницу") {
-                Some(Command::SignIn)
+                Some(Request::SignIn)
             } else {
-                button(1, "Отменить").then_some(Command::SignOut)
+                button(1, "Отменить").then_some(Request::SignOut)
             }
         }
         Account::SignedIn => {
@@ -113,7 +95,7 @@ fn contents(ui: &Ui, palette: &Palette, account: &Account) -> Option<Command> {
                 muted,
             );
             line(62.0, "\"Мне нравится\" в вашей Яндекс Музыке.", 13.0, muted);
-            button(0, "Выйти").then_some(Command::SignOut)
+            button(0, "Выйти").then_some(Request::SignOut)
         }
     }
 }

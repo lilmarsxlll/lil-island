@@ -1,8 +1,7 @@
 //! Окно с цветами островка, открывается из меню трея.
 
 use eframe::egui::{
-    Align2, CentralPanel, Color32, Context, CornerRadius, Frame, Rect, Ui, ViewportBuilder,
-    ViewportId, pos2, vec2,
+    Align2, CentralPanel, Color32, CornerRadius, Frame, Rect, Ui, ViewportBuilder, pos2, vec2,
 };
 use island_core::config::{Color, Colors, FULL_INTENSITY};
 
@@ -44,33 +43,22 @@ pub struct Output {
     pub changed: bool,
     /// Ползунок отпустили или цвета сбросили, пора сохранить.
     pub released: bool,
-    pub closed: bool,
 }
 
-pub fn id() -> ViewportId {
-    ViewportId::from_hash_of(TITLE)
-}
-
-/// Вызывать каждый кадр, пока окно открыто. Меняет `target` и `colors`.
-pub fn show(ctx: &Context, target: &mut Target, colors: &mut Colors) -> Output {
-    let builder = ViewportBuilder::default()
+pub fn window() -> ViewportBuilder {
+    ViewportBuilder::default()
         .with_title(TITLE)
         .with_inner_size(SIZE)
-        .with_resizable(false)
-        .with_maximize_button(false)
-        .with_always_on_top();
+}
+
+/// Вызывать каждый кадр. Меняет `target` и `colors`.
+pub fn show(ui: &mut Ui, target: &mut Target, colors: &mut Colors) -> Output {
     // Само окно всегда в цветах по умолчанию: его видно, даже если текст слился с островком.
     let palette = Palette::new(&Colors::default());
-    ctx.show_viewport_immediate(id(), builder, |ui, _| {
-        let output = CentralPanel::default()
-            .frame(Frame::NONE.fill(palette.background))
-            .show(ui, |ui| contents(ui, &palette, target, colors))
-            .inner;
-        Output {
-            closed: ui.input(|input| input.viewport().close_requested()),
-            ..output
-        }
-    })
+    CentralPanel::default()
+        .frame(Frame::NONE.fill(palette.background))
+        .show(ui, |ui| contents(ui, &palette, target, colors))
+        .inner
 }
 
 fn contents(ui: &Ui, palette: &Palette, target: &mut Target, colors: &mut Colors) -> Output {
