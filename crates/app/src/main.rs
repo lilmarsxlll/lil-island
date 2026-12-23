@@ -56,10 +56,11 @@ fn run() -> Result<()> {
             .with_taskbar(false),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "lil-island",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, config, backend)))),
-    )
-    .map_err(|error| anyhow!("не удалось открыть окно: {error}"))
+    );
+    island_platform::shutdown();
+    result.map_err(|error| anyhow!("не удалось открыть окно: {error}"))
 }

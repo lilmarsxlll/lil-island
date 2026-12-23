@@ -86,6 +86,12 @@ pub fn spawn(backend: Backend, wake: impl Fn() + Send + Sync + 'static) -> Platf
     Platform { events, commands }
 }
 
+/// Возвращает системе то, что островок менял на время работы. Вызывать перед выходом.
+pub fn shutdown() {
+    #[cfg(windows)]
+    windows::indicator::restore();
+}
+
 /// Показывает ошибку, из-за которой программа не запустилась, и ждет, пока окно закроют. Там, где
 /// программу запускают из терминала, ничего не делает.
 pub fn show_error(text: &str) {

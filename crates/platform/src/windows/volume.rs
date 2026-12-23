@@ -21,8 +21,8 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{PCWSTR, Result, implement_decl};
 
-use super::media;
 use super::mixer::Mixer;
+use super::{indicator, media};
 use crate::Emitter;
 
 /// На сколько процентов меняет громкость одно нажатие клавиши, столько же и у самой Windows.
@@ -36,6 +36,8 @@ pub(super) enum Message {
     Step(i32),
     /// Клавиша "без звука".
     ToggleMute,
+    /// Windows хотела показать громкость сама, ее индикатор спрятан.
+    IndicatorHidden,
     /// Пользователь двигает ползунок источника.
     SetSource(SourceId, f32),
     /// Новый список источников и их AppUserModelId.
@@ -66,14 +68,14 @@ pub(super) fn run(
     let mut mixer = Mixer::new(outbox.clone());
     mixer.reload(&devices);
     let mut reported = Vec::new();
-    let mut key_pressed = false;
+    let mut show = false;
     loop {
         match output.as_ref().map(Output::read) {
             Some(Ok(volume)) => {
                 if !emitter.emit(Event::Volume(volume)) {
                     break;
                 }
-                if key_pressed {
+                if show {
                     emitter.emit(Event::VolumeKey);
                 }
             }
@@ -99,10 +101,13 @@ pub(super) fn run(
         let mut source_levels = HashMap::new();
         let mut device_changed = false;
         let mut sessions_changed = false;
-        key_pressed = false;
+        show = false;
         for message in iter::once(first).chain(inbox.try_iter()) {
             tracing::debug!(?message, "громкость");
-            key_pressed |= matches!(message, Message::Step(_) | Message::ToggleMute);
+            show |= matches!(
+                message,
+                Message::Step(_) | Message::ToggleMute | Message::IndicatorHidden
+            );
             match message {
                 Message::Set(value) => level = Some(value),
                 Message::Step(step) => steps += step,
@@ -115,7 +120,7 @@ pub(super) fn run(
                     // Источник мог закрыться и открыться снова, тогда медиа ждет ответа.
                     reported.clear();
                 }
-                Message::Changed => {}
+                Message::Changed | Message::IndicatorHidden => {}
                 Message::SessionsChanged => sessions_changed = true,
                 Message::DeviceChanged => device_changed = true,
             }
@@ -232,6 +237,7 @@ implement_decl! {
 
 impl IAudioEndpointVolumeCallback_Impl for VolumeListener_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        indicator::volume_changed();
         let _ = self.0.send(Message::Changed);
         Ok(())
     }

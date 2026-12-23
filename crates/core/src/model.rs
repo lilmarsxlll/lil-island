@@ -156,7 +156,7 @@ pub enum Account {
 pub enum Event {
     Media(MediaSnapshot),
     Volume(Volume),
-    /// Нажали клавишу громкости. Уровень надо показать, даже если он уже на пределе.
+    /// Нажали клавишу громкости, или свой индикатор хотела показать система. Уровень надо показать, даже если он уже на пределе.
     VolumeKey,
     Account(Account),
     Notification(Notification),

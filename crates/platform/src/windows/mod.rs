@@ -14,6 +14,7 @@ use crate::{Emitter, favorites};
 
 mod account;
 mod http;
+pub(crate) mod indicator;
 mod media;
 mod mixer;
 pub(crate) mod monitors;
@@ -57,6 +58,8 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
     });
     let keys = volume.clone();
     start("volume_keys", move || volume_keys::run(keys));
+    let indicator = volume.clone();
+    start("indicator", move || indicator::run(indicator));
     start("notifications", move || notifications::run(&emitter));
 
     thread::spawn(move || {
@@ -68,6 +71,7 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
                 }
                 Command::CatchVolumeKeys(catch) => {
                     volume_keys::catch(catch);
+                    indicator::enable(catch);
                     true
                 }
                 Command::SignIn => likes.send(favorites::Message::SignIn).is_ok(),

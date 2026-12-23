@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Align, Align2, Color32, CornerRadius, FontId, Id, Rect, Sense, Ui, pos2, vec2};
 use island_core::{Command, MediaSession, PlaybackStatus, Volume};
 
 use crate::animation::Focus;
@@ -149,14 +149,28 @@ fn timeline(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     let s = frame.scale;
     let area = layout.area;
     let y = area.top() + layout.timeline * s;
-    let bar = Rect::from_min_max(
-        pos2(area.left() + 44.0 * s, y - 3.0 * s),
-        pos2(area.right() - 44.0 * s, y + 3.0 * s),
-    );
+    let focus = Growth::load(ui, "timeline_focus");
+    let bar = |half: f32| {
+        Rect::from_min_max(
+            pos2(area.left() + 44.0 * s, y - half),
+            pos2(area.right() - 44.0 * s, y + half),
+        )
+    };
     let duration = session.duration.unwrap_or_default();
     let progress = session.progress_at(frame.now).unwrap_or(0.0);
     let enabled = session.controls.seek && !duration.is_zero();
-    let output = track_bar::show(ui, "timeline", bar, progress, enabled, frame.palette);
+    let output = track_bar::show_with_hit(
+        ui,
+        "timeline",
+        bar(3.0 * s * focus.scales()[0]),
+        // Не зависит от толщины, как и у громкости.
+        bar(3.0 * s + 8.0),
+        progress,
+        enabled,
+        frame.palette,
+    );
+    // Полоса, которую нельзя тянуть, под мышью не растет.
+    focus.save(ui, frame, (enabled && output.active).then_some(0));
 
     // Пока ползунок тянут, показываем время под курсором.
     let position = match output.dragged {
@@ -247,6 +261,37 @@ fn controls(ui: &Ui, frame: &Frame<'_>, session: &MediaSession, layout: &Layout)
     command.map(Action::Command)
 }
 
+/// Толщина ползунков, которая хранится между кадрами.
+struct Growth {
+    id: Id,
+    focus: Focus,
+}
+
+impl Growth {
+    fn load(ui: &Ui, name: &str) -> Self {
+        let id = ui.scope_id().with(name);
+        let focus = ui.data(|data| data.get_temp::<Focus>(id));
+        Self {
+            id,
+            focus: focus.unwrap_or_else(Focus::new),
+        }
+    }
+
+    fn scales(&self) -> [f32; 2] {
+        self.focus.scales()
+    }
+
+    /// `active` это номер ползунка под мышью.
+    fn save(mut self, ui: &Ui, frame: &Frame<'_>, active: Option<usize>) {
+        self.focus
+            .step(active, ui.input(|input| input.stable_dt), frame.animation);
+        if !self.focus.settled() {
+            ui.request_repaint();
+        }
+        ui.data_mut(|data| data.insert_temp(self.id, self.focus));
+    }
+}
+
 /// На сколько каждый из двух ползунков громкости отодвинут от середины строки.
 const VOLUME_SHIFT: f32 = 15.0;
 /// Насколько дальше середины ползунок громкости отвечает на мышь. К соседу это место доходит до
@@ -262,10 +307,7 @@ fn volumes(ui: &Ui, frame: &Frame<'_>, layout: &Layout) -> Option<Action> {
     let both = source.is_some() && system.is_some();
     let shift = if both { VOLUME_SHIFT } else { 0.0 };
 
-    let id = ui.scope_id().with("volume_focus");
-    let mut focus = ui
-        .data(|data| data.get_temp::<Focus>(id))
-        .unwrap_or_else(Focus::new);
+    let focus = Growth::load(ui, "volume_focus");
     let [source_scale, system_scale] = focus.scales();
     let mut active = None;
     let mut command = None;
@@ -300,11 +342,7 @@ fn volumes(ui: &Ui, frame: &Frame<'_>, layout: &Layout) -> Option<Action> {
         command = command.or(output.dragged.or(output.released).map(Command::SetVolume));
     }
 
-    focus.step(active, ui.input(|input| input.stable_dt), frame.animation);
-    if !focus.settled() {
-        ui.request_repaint();
-    }
-    ui.data_mut(|data| data.insert_temp(id, focus));
+    focus.save(ui, frame, active);
     command.map(Action::Command)
 }
 
