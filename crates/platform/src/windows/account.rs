@@ -1,4 +1,5 @@
-//! Что нужно [`crate::favorites`] от Windows: сеть, браузер и диспетчер учетных данных.
+//! Что нужно [`crate::favorites`] от Windows: кнопка в приложении, сеть, браузер и диспетчер учетных
+//! данных.
 
 use std::error::Error;
 use std::ptr;
@@ -12,8 +13,8 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, PWSTR, Result, w};
 
-use super::http;
-use crate::favorites::{Response, System};
+use super::{http, like_button};
+use crate::favorites::{Response, System, Track};
 use crate::yandex::Request;
 
 /// Под этим именем токен виден в диспетчере учетных данных.
@@ -22,6 +23,14 @@ const TOKEN: PCWSTR = w!("lil-island/yandex-music");
 pub(super) struct Windows;
 
 impl System for Windows {
+    fn button(&self, track: &Track) -> Option<bool> {
+        like_button::read(&track.title)
+    }
+
+    fn press_button(&self, track: &Track, liked: bool) -> Option<bool> {
+        like_button::set(&track.title, liked)
+    }
+
     fn send(&self, request: &Request) -> std::result::Result<Response, Box<dyn Error>> {
         Ok(http::send(request)?)
     }

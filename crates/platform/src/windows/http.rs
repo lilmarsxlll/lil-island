@@ -9,6 +9,7 @@ use windows::Web::Http::Filters::{
     HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior,
 };
 use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpStringContent};
+use windows::Win32::Foundation::E_FAIL;
 use windows::core::{Error, HSTRING, Result};
 
 use super::media::TIMED_OUT;
@@ -18,17 +19,13 @@ use crate::yandex::Request;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Ответ с кодом ошибки тоже считается ошибкой.
-pub(super) fn get(url: &str) -> Result<Vec<u8>> {
-    let uri = Uri::CreateUri(&HSTRING::from(url))?;
-    let client = HttpClient::new()?;
-    let (sender, receiver) = channel();
-    client.GetBufferAsync(&uri)?.when(move |buffer| {
-        // Ошибка значит, что мы уже перестали ждать.
-        let _ = sender.send(buffer.and_then(|buffer| read(&buffer)));
-    })?;
-    receiver
-        .recv_timeout(TIMEOUT)
-        .unwrap_or_else(|_| Err(Error::from_hresult(TIMED_OUT)))
+pub(super) fn get(url: String) -> Result<Vec<u8>> {
+    let response = send(&Request::get(url))?;
+    if (200..300).contains(&response.status) {
+        Ok(response.body)
+    } else {
+        Err(Error::new(E_FAIL, format!("код {}", response.status)))
+    }
 }
 
 /// Возвращает и ответы с кодом ошибки: в них бывает объяснение.

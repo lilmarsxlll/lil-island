@@ -140,7 +140,7 @@ pub struct Notification {
     pub body: String,
 }
 
-/// Вход в Яндекс Музыку. Без него сердечка нет.
+/// Вход в Яндекс Музыку. Нужен для лайков, только если их не поставить в самом приложении.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Account {
     #[default]

@@ -64,7 +64,7 @@ pub(super) enum Message {
 pub(super) struct Details {
     title: String,
     artist: String,
-    cover: Option<Cover>,
+    cover: Option<Arc<Cover>>,
 }
 
 impl Details {
@@ -255,12 +255,7 @@ impl Sources {
             | Command::Previous(id)
             | Command::Seek(id, _) => id.clone(),
             Command::SetFavorite(id, liked) => return self.set_favorite(id, *liked),
-            Command::SetVolume(_)
-            | Command::SetSourceVolume(..)
-            | Command::CatchVolumeKeys(_)
-            | Command::Listen(_)
-            | Command::SignIn
-            | Command::SignOut => {
+            _ => {
                 tracing::warn!(?command, "медиа не умеет эту команду");
                 return;
             }
@@ -402,8 +397,8 @@ impl Source {
         self.media.title = details.title;
         self.media.artist = details.artist;
         // Та же картинка остается тем же Arc, и UI не грузит ее заново.
-        if self.media.cover.as_deref() != details.cover.as_ref() {
-            self.media.cover = details.cover.map(Arc::new);
+        if self.media.cover != details.cover {
+            self.media.cover = details.cover;
         }
     }
 
@@ -468,15 +463,7 @@ impl Source {
                 self.media.set_position(*position, Instant::now());
                 operation
             }
-            Command::SetFavorite(..)
-            | Command::SetVolume(_)
-            | Command::SetSourceVolume(..)
-            | Command::CatchVolumeKeys(_)
-            | Command::Listen(_)
-            | Command::SignIn
-            | Command::SignOut => {
-                return Ok(());
-            }
+            _ => return Ok(()),
         };
         // Ответа не ждем, чтобы не держать очередь.
         let command = command.clone();
@@ -569,15 +556,15 @@ fn find_cover(session: &Session, title: String, artist: String) -> Option<Detail
 fn search_cover(
     title: &str,
     artist: &str,
-) -> std::result::Result<Option<Cover>, Box<dyn std::error::Error>> {
-    let response = http::get(&yandex::search_url(title, artist))?;
+) -> std::result::Result<Option<Arc<Cover>>, Box<dyn std::error::Error>> {
+    let response = http::get(yandex::search_url(title, artist))?;
     let Some(url) = yandex::cover_url(&response, title, artist)? else {
         return Ok(None);
     };
-    Ok(Some(cover::decode(&http::get(&url)?)?))
+    Ok(Some(cover::decode(http::get(url)?)?))
 }
 
-fn read_cover(properties: &MediaProperties) -> Result<Option<Cover>> {
+fn read_cover(properties: &MediaProperties) -> Result<Option<Arc<Cover>>> {
     // Ошибка здесь значит, что обложки нет.
     let Ok(thumbnail) = properties.Thumbnail() else {
         return Ok(None);
@@ -594,7 +581,7 @@ fn read_cover(properties: &MediaProperties) -> Result<Option<Cover>> {
     let mut bytes = vec![0; loaded as usize];
     reader.ReadBytes(&mut bytes)?;
 
-    cover::decode(&bytes).map(Some).or_else(|error| {
+    cover::decode(bytes).map(Some).or_else(|error| {
         tracing::debug!(%error, "формат обложки не поддерживается");
         Ok(None)
     })

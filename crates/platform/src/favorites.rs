@@ -1,7 +1,10 @@
-//! Лайки в Яндекс Музыке: вход в аккаунт, поиск играющего трека и отметка "Мне нравится".
+//! Лайки в Яндекс Музыке: отметка "Мне нравится" у играющего трека.
 //!
-//! Все решает один поток. Запросы и разбор ответов лежат в [`crate::yandex`], а сеть, браузер и
-//! хранение токена спрятаны за [`System`], поэтому логика проверяется тестами на любой ОС.
+//! Сначала ищем кнопку лайка в самом приложении, для нее вход в аккаунт не нужен. Если кнопки не
+//! видно, а пользователь вошел, ищем трек в каталоге сервиса и ставим лайк через него.
+//!
+//! Все решает один поток. Запросы и разбор ответов лежат в [`crate::yandex`], а приложение, сеть,
+//! браузер и хранение токена спрятаны за [`System`], поэтому логика проверяется тестами на любой ОС.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -15,7 +18,7 @@ use crate::yandex::{self, DeviceCode, Request, SignIn};
 
 /// Название и длительность приходят от плеера не вместе. Столько ждем, прежде чем искать трек.
 const LOOKUP_DELAY: Duration = Duration::from_millis(700);
-/// Через сколько искать снова, если Яндекс Музыка не ответила.
+/// Через сколько искать снова, если Яндекс Музыка не ответила. Кнопку в приложении сначала ищем чаще.
 const RETRY_DELAY: Duration = Duration::from_secs(30);
 /// Лайк могли поставить и в самом плеере, поэтому список иногда перечитываем.
 const LIKES_LIFETIME: Duration = Duration::from_secs(60);
@@ -26,6 +29,10 @@ pub(crate) struct Response {
 }
 
 pub(crate) trait System {
+    /// Стоит ли лайк в самом приложении. `None`, если его кнопки для этого трека не видно.
+    fn button(&self, track: &Track) -> Option<bool>;
+    /// Нажимает эту кнопку, если лайк не такой. Возвращает, стоит ли он теперь.
+    fn press_button(&self, track: &Track, liked: bool) -> Option<bool>;
     /// Ответ с кодом ошибки это тоже ответ. Ошибка значит, что до сервера не достучались.
     fn send(&self, request: &Request) -> Result<Response, Box<dyn Error>>;
     fn open_page(&self, url: &str);
@@ -60,15 +67,7 @@ pub(crate) fn run(
     inbox: &Receiver<Message>,
     report: impl Fn(SourceId, Track, Option<bool>),
 ) {
-    let mut favorites = Favorites {
-        session: system.load_token().map(Session::new),
-        system,
-        emitter,
-        report,
-        confirming: None,
-        playing: HashMap::new(),
-        lookup_at: None,
-    };
+    let mut favorites = Favorites::new(system, emitter, report);
     if favorites.session.is_some() {
         favorites.show(Account::SignedIn);
     }
@@ -117,9 +116,21 @@ struct Confirming {
 
 struct Playing {
     track: Track,
-    /// Номер трека в каталоге. `None`, пока не искали или не нашли.
-    id: Option<String>,
-    looked_up: bool,
+    like: Like,
+    /// Сколько раз уже искали.
+    attempts: u32,
+}
+
+/// Через что ставить лайк.
+enum Like {
+    /// Еще не нашли.
+    Unknown,
+    /// Кнопкой в самом приложении.
+    Button,
+    /// Через каталог сервиса. Внутри номер трека.
+    Catalog(String),
+    /// Трека в каталоге нет.
+    Missing,
 }
 
 enum Failure {
@@ -217,7 +228,19 @@ impl Session {
     }
 }
 
-impl<S: System, R: Fn(SourceId, Track, Option<bool>)> Favorites<'_, S, R> {
+impl<'a, S: System, R: Fn(SourceId, Track, Option<bool>)> Favorites<'a, S, R> {
+    fn new(system: S, emitter: &'a Emitter, report: R) -> Self {
+        Self {
+            session: system.load_token().map(Session::new),
+            system,
+            emitter,
+            report,
+            confirming: None,
+            playing: HashMap::new(),
+            lookup_at: None,
+        }
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
         let poll_at = self.confirming.as_ref().map(|c| c.poll_at);
         [poll_at, self.lookup_at].into_iter().flatten().min()
@@ -325,9 +348,11 @@ impl<S: System, R: Fn(SourceId, Track, Option<bool>)> Favorites<'_, S, R> {
             self.system.delete_token();
         }
         for (source, playing) in &mut self.playing {
-            playing.id = None;
-            playing.looked_up = false;
-            (self.report)(source.clone(), playing.track.clone(), None);
+            // Кнопке в приложении наш вход не нужен.
+            if !matches!(playing.like, Like::Button) {
+                playing.like = Like::Unknown;
+                (self.report)(source.clone(), playing.track.clone(), None);
+            }
         }
         self.show(account);
     }
@@ -337,47 +362,72 @@ impl<S: System, R: Fn(SourceId, Track, Option<bool>)> Favorites<'_, S, R> {
     }
 
     fn look_up(&mut self) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        let waiting = self.playing.iter_mut().filter(|(_, p)| !p.looked_up);
-        for (source, playing) in waiting {
-            match session.find(&self.system, &playing.track) {
-                Ok(found) => {
-                    playing.looked_up = true;
-                    if found.is_none() {
-                        tracing::debug!(track = ?playing.track, "трека нет в каталоге");
-                    }
-                    let liked = found.as_ref().map(|(_, liked)| *liked);
-                    playing.id = found.map(|(id, _)| id);
-                    (self.report)(source.clone(), playing.track.clone(), liked);
-                }
-                Err(Failure::Expired) => return self.expire(),
-                Err(Failure::Other(error)) => {
-                    tracing::warn!(%error, "лайк трека не прочитан");
-                    return self.look_up_after(RETRY_DELAY);
-                }
+        let mut retry: Option<Duration> = None;
+        for (source, playing) in &mut self.playing {
+            if !matches!(playing.like, Like::Unknown) {
+                continue;
             }
+            let liked = if let Some(liked) = self.system.button(&playing.track) {
+                playing.like = Like::Button;
+                Some(liked)
+            } else if let Some(session) = &mut self.session {
+                match session.find(&self.system, &playing.track) {
+                    Ok(Some((id, liked))) => {
+                        playing.like = Like::Catalog(id);
+                        Some(liked)
+                    }
+                    Ok(None) => {
+                        tracing::debug!(track = ?playing.track, "трека нет в каталоге");
+                        playing.like = Like::Missing;
+                        None
+                    }
+                    Err(Failure::Expired) => return self.expire(),
+                    Err(Failure::Other(error)) => {
+                        tracing::warn!(%error, "лайк трека не прочитан");
+                        return self.look_up_after(RETRY_DELAY);
+                    }
+                }
+            } else {
+                let delay = Duration::from_secs(1 << playing.attempts.min(5)).min(RETRY_DELAY);
+                playing.attempts += 1;
+                retry = Some(retry.map_or(delay, |retry| retry.min(delay)));
+                continue;
+            };
+            (self.report)(source.clone(), playing.track.clone(), liked);
+        }
+        if let Some(delay) = retry {
+            self.look_up_after(delay);
         }
     }
 
     fn set(&mut self, source: SourceId, track: Track, liked: bool) {
-        let id = self
-            .playing
-            .get(&source)
-            .filter(|playing| playing.track == track)
-            .and_then(|playing| playing.id.clone());
-        let (Some(session), Some(id)) = (&mut self.session, id) else {
-            // Вышли из аккаунта или трек сменился, пока нажатие шло сюда.
-            return (self.report)(source, track, None);
-        };
-        match session.set(&self.system, &id, liked) {
-            Ok(()) => (self.report)(source, track, Some(liked)),
-            Err(Failure::Expired) => self.expire(),
-            Err(Failure::Other(error)) => {
-                tracing::warn!(liked, %error, "лайк не изменен");
-                (self.report)(source, track, Some(!liked));
+        let playing = self.playing.get_mut(&source).filter(|p| p.track == track);
+        match (playing, &mut self.session) {
+            (Some(playing), _) if matches!(playing.like, Like::Button) => {
+                let now = self.system.press_button(&track, liked);
+                if now.is_none() {
+                    // Окно закрыли или открыли плеер во весь экран.
+                    *playing = Playing::new(track.clone());
+                    self.look_up_after(LOOKUP_DELAY);
+                }
+                (self.report)(source, track, now);
             }
+            (
+                Some(Playing {
+                    like: Like::Catalog(id),
+                    ..
+                }),
+                Some(session),
+            ) => match session.set(&self.system, id, liked) {
+                Ok(()) => (self.report)(source, track, Some(liked)),
+                Err(Failure::Expired) => self.expire(),
+                Err(Failure::Other(error)) => {
+                    tracing::warn!(liked, %error, "лайк не изменен");
+                    (self.report)(source, track, Some(!liked));
+                }
+            },
+            // Вышли из аккаунта или трек сменился, пока нажатие шло сюда.
+            _ => (self.report)(source, track, None),
         }
     }
 
@@ -391,8 +441,8 @@ impl Playing {
     fn new(track: Track) -> Self {
         Self {
             track,
-            id: None,
-            looked_up: false,
+            like: Like::Unknown,
+            attempts: 0,
         }
     }
 }
@@ -412,6 +462,8 @@ mod tests {
     /// Поддельный Яндекс: помнит лайки и записывает, что у него просили.
     #[derive(Default)]
     struct Fake {
+        /// Кнопка в приложении. `None`, если ее не видно.
+        button: RefCell<Option<bool>>,
         token: RefCell<Option<String>>,
         likes: RefCell<Vec<String>>,
         /// Ответы на вопрос, подтвержден ли вход.
@@ -423,6 +475,16 @@ mod tests {
     }
 
     impl System for &Fake {
+        fn button(&self, _: &Track) -> Option<bool> {
+            *self.button.borrow()
+        }
+
+        fn press_button(&self, _: &Track, liked: bool) -> Option<bool> {
+            let mut button = self.button.borrow_mut();
+            *button = button.map(|_| liked);
+            *button
+        }
+
         fn send(&self, request: &Request) -> Result<Response, Box<dyn Error>> {
             if *self.broken.borrow() {
                 return Err("нет сети".into());
@@ -505,21 +567,10 @@ mod tests {
 
         /// Прогоняет сообщения и возвращает состояния сердечка и аккаунта.
         fn run(&self, messages: Vec<Message>, ticks: usize) -> (Vec<Option<bool>>, Vec<Account>) {
-            let (sender, events) = channel();
-            let emitter = Emitter {
-                events: sender,
-                wake: Arc::new(|| {}),
-            };
+            let (emitter, events) = emitter();
             let hearts = RefCell::new(Vec::new());
-            let mut favorites = Favorites {
-                session: self.saved_token().map(Session::new),
-                system: self,
-                emitter: &emitter,
-                report: |_, _, heart| hearts.borrow_mut().push(heart),
-                confirming: None,
-                playing: HashMap::new(),
-                lookup_at: None,
-            };
+            let report = |_, _, heart| hearts.borrow_mut().push(heart);
+            let mut favorites = Favorites::new(self, &emitter, report);
             for message in messages {
                 favorites.handle(message);
                 for _ in 0..ticks {
@@ -536,6 +587,12 @@ mod tests {
                 .collect();
             (hearts.into_inner(), accounts)
         }
+    }
+
+    fn emitter() -> (Emitter, Receiver<Event>) {
+        let (events, receiver) = channel();
+        let wake = Arc::new(|| {});
+        (Emitter { events, wake }, receiver)
     }
 
     fn source() -> SourceId {
@@ -573,6 +630,45 @@ mod tests {
     }
 
     #[test]
+    fn button_in_the_app_needs_no_account() {
+        let fake = Fake::default();
+        *fake.button.borrow_mut() = Some(false);
+        // Выход из аккаунта сердечко не убирает.
+        let (hearts, _) = fake.run(vec![play(), set(true), Message::SignOut, set(false)], 1);
+        assert_eq!(hearts, [Some(false), Some(true), Some(false)]);
+        assert!(fake.requests.borrow().is_empty());
+
+        // Кнопка пропала: сердечко тоже.
+        let (hearts, _) = fake.run(vec![play()], 1);
+        assert_eq!(hearts, [Some(false)]);
+        *fake.button.borrow_mut() = None;
+        assert_eq!(fake.run(vec![play(), set(true)], 1).0, [None]);
+    }
+
+    #[test]
+    fn button_is_searched_again_until_it_appears() {
+        let fake = Fake::default();
+        let (emitter, _events) = emitter();
+        let hearts = RefCell::new(Vec::new());
+        let report = |_, _, heart| hearts.borrow_mut().push(heart);
+        let mut favorites = Favorites::new(&fake, &emitter, report);
+        favorites.handle(play());
+        let mut delays = Vec::new();
+        for _ in 0..7 {
+            let now = Instant::now();
+            favorites.tick(favorites.lookup_at.unwrap());
+            let delay = favorites.lookup_at.unwrap().duration_since(now);
+            delays.push(delay.as_secs());
+        }
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30]);
+        *fake.button.borrow_mut() = Some(true);
+        favorites.tick(favorites.lookup_at.unwrap());
+        assert!(favorites.lookup_at.is_none());
+        drop(favorites);
+        assert_eq!(*hearts.borrow(), [Some(true)]);
+    }
+
+    #[test]
     fn unknown_track_has_no_heart_and_nothing_is_liked() {
         let fake = Fake::signed_in();
         let other = Track {
@@ -592,21 +688,10 @@ mod tests {
     #[test]
     fn failed_like_returns_the_heart_back() {
         let fake = Fake::signed_in();
-        let (sender, _events) = channel();
-        let emitter = Emitter {
-            events: sender,
-            wake: Arc::new(|| {}),
-        };
+        let (emitter, _events) = emitter();
         let hearts = RefCell::new(Vec::new());
-        let mut favorites = Favorites {
-            session: Some(Session::new("token".into())),
-            system: &fake,
-            emitter: &emitter,
-            report: |_, _, heart| hearts.borrow_mut().push(heart),
-            confirming: None,
-            playing: HashMap::new(),
-            lookup_at: None,
-        };
+        let report = |_, _, heart| hearts.borrow_mut().push(heart);
+        let mut favorites = Favorites::new(&fake, &emitter, report);
         favorites.handle(play());
         favorites.tick(Instant::now() + Duration::from_secs(1));
         *fake.broken.borrow_mut() = true;
@@ -683,11 +768,7 @@ mod tests {
     #[test]
     fn whole_thread_remembers_the_account_and_likes_the_track() {
         let fake = Fake::signed_in();
-        let (events, accounts) = channel();
-        let emitter = Emitter {
-            events,
-            wake: Arc::new(|| {}),
-        };
+        let (emitter, accounts) = emitter();
         let (sender, inbox) = channel();
         let hearts = RefCell::new(Vec::new());
         sender.send(play()).unwrap();

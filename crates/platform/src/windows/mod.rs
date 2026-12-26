@@ -1,7 +1,6 @@
 //! Бэкенд Windows. Каждая подсистема живет в своем потоке и падает независимо от других.
 //!
-//! Медиа и громкость работают полностью. Уведомления пока делают один запрос при старте,
-//! чтобы проверить доступ к API, остальное в них отмечено как TODO.
+//! Уведомлений здесь пока нет, что для них нужно, записано в `docs/spec.md`.
 
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -16,11 +15,11 @@ mod account;
 pub(crate) mod autostart;
 mod http;
 pub(crate) mod indicator;
+mod like_button;
 mod loopback;
 mod media;
 mod mixer;
 pub(crate) mod monitors;
-mod notifications;
 mod source_name;
 mod volume;
 mod volume_keys;
@@ -71,15 +70,11 @@ pub(crate) fn spawn(emitter: Emitter, commands: Receiver<Command>) {
             &loopback,
         )
     });
-    let loopback_emitter = emitter.clone();
-    start("loopback", move || {
-        loopback::run(&loopback_emitter, &loopback_inbox)
-    });
+    start("loopback", move || loopback::run(&emitter, &loopback_inbox));
     let keys = volume.clone();
     start("volume_keys", move || volume_keys::run(keys));
     let indicator = volume.clone();
     start("indicator", move || indicator::run(indicator));
-    start("notifications", move || notifications::run(&emitter));
 
     thread::spawn(move || {
         for command in commands {

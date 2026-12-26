@@ -219,11 +219,7 @@ fn control(sessions: &mut [MediaSession], command: Command) {
         | Command::Seek(id, _)
         | Command::SetFavorite(id, _)
         | Command::SetSourceVolume(id, _) => id,
-        Command::SetVolume(_)
-        | Command::CatchVolumeKeys(_)
-        | Command::Listen(_)
-        | Command::SignIn
-        | Command::SignOut => return,
+        _ => return,
     };
     let Some(session) = sessions.iter_mut().find(|s| &s.id == id) else {
         return;
@@ -251,10 +247,6 @@ fn control(sessions: &mut [MediaSession], command: Command) {
                 muted: false,
             });
         }
-        Command::SetVolume(_)
-        | Command::CatchVolumeKeys(_)
-        | Command::Listen(_)
-        | Command::SignIn
-        | Command::SignOut => {}
+        _ => {}
     }
 }

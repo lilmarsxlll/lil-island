@@ -5,7 +5,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use eframe::egui::ViewportBuilder;
 use island_platform::Backend;
 use settings_window::Page;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::prelude::*;
 
 mod animation;
 mod app;
@@ -23,13 +24,14 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("warn,lil_island=info,island_platform=info")),
-        )
-        // В stdout окно настроек пишет ответы островку.
-        .with_writer(std::io::stderr)
+    let filter = match std::env::var("RUST_LOG") {
+        Ok(filter) => filter.parse::<Targets>().context("непонятный RUST_LOG")?,
+        Err(_) => "warn,lil_island=info,island_platform=info".parse()?,
+    };
+    // В stdout окно настроек пишет ответы островку.
+    let log = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    tracing_subscriber::registry()
+        .with(log.with_filter(filter))
         .init();
 
     let mut args = std::env::args().skip(1);

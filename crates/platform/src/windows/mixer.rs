@@ -244,7 +244,8 @@ impl Drop for Session {
     }
 }
 
-fn process(id: u32) -> Result<Process> {
+/// Программа, которой принадлежит процесс.
+pub(super) fn process(id: u32) -> Result<Process> {
     // SAFETY: буферы живут дольше вызовов, длины настоящие, `Owned` закроет процесс.
     unsafe {
         let handle = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id)?);

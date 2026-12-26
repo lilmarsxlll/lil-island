@@ -21,6 +21,8 @@ use crate::settings_window::{Page, Request, Values, Windows};
 use crate::tray_icon;
 use crate::ui::{self, Action, Palette};
 
+/// Как часто проверять, не подключили ли монитор. Кадров бывает 60 в секунду, это слишком часто.
+const CHECK_MONITORS: Duration = Duration::from_secs(1);
 /// Сколько островок показывает размер, который поменяли в настройках.
 const PREVIEW: Duration = Duration::from_millis(1500);
 /// Тень островка целиком помещается в прозрачные поля окна, см. `placement::PADDING`.
@@ -40,6 +42,7 @@ pub struct App {
     state: IslandState,
     platform: Platform,
     monitors: Vec<Monitor>,
+    monitors_checked_at: Instant,
     /// `None`, если трея в системе нет.
     tray: Option<Tray>,
     visible: bool,
@@ -88,6 +91,7 @@ impl App {
             state: IslandState::new(&config.behavior),
             platform,
             monitors: island_platform::monitors(),
+            monitors_checked_at: Instant::now(),
             tray,
             visible: true,
             windows: Windows::new(move || ctx.request_repaint()),
@@ -293,7 +297,9 @@ impl App {
                 Request::SignOut => self.handle(Action::Command(Command::SignOut)),
             }
         }
-        self.windows.update(&self.values());
+        if !self.windows.is_empty() {
+            self.windows.update(&self.values());
+        }
     }
 
     fn save(&self, page: Page) {
@@ -391,10 +397,13 @@ impl eframe::App for App {
         let now = Instant::now();
         self.handle_tray(ctx);
         // Монитор могли подключить, отключить или сменить ему разрешение.
-        let monitors = island_platform::monitors();
-        if monitors != self.monitors {
-            self.monitors = monitors;
-            self.placed_at = None;
+        if now.duration_since(self.monitors_checked_at) >= CHECK_MONITORS {
+            self.monitors_checked_at = now;
+            let monitors = island_platform::monitors();
+            if monitors != self.monitors {
+                self.monitors = monitors;
+                self.placed_at = None;
+            }
         }
         while let Ok(event) = self.platform.events.try_recv() {
             self.state.apply(event, now);

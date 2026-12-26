@@ -167,6 +167,11 @@ impl Windows {
         Ok(())
     }
 
+    /// Окон не открывали, или их уже закрыли.
+    pub fn is_empty(&self) -> bool {
+        self.open.is_empty()
+    }
+
     /// Рассказывает окнам о новых значениях. Вызывать каждый кадр.
     pub fn update(&mut self, values: &Values) {
         self.forget_closed();

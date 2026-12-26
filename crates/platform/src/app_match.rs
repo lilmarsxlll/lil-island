@@ -62,6 +62,12 @@ impl Process {
             name: stem(path).to_lowercase(),
         }
     }
+
+    /// Имя `.exe` маленькими буквами.
+    #[cfg(windows)]
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 /// Имя файла без пути и без `.exe`.

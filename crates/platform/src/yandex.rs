@@ -209,7 +209,7 @@ pub(crate) fn track_ids(
     artist: &str,
     seconds: Option<u64>,
 ) -> serde_json::Result<Vec<String>> {
-    let response: Response = serde_json::from_slice(response)?;
+    let response: Answer<Found> = serde_json::from_slice(response)?;
     if key(artist).is_empty() {
         return Ok(Vec::new());
     }
@@ -261,7 +261,7 @@ pub(crate) fn cover_url(
     title: &str,
     artist: &str,
 ) -> serde_json::Result<Option<String>> {
-    let response: Response = serde_json::from_slice(response)?;
+    let response: Answer<Found> = serde_json::from_slice(response)?;
     let tracks = response.result.tracks.unwrap_or_default().results;
     let uri = tracks
         .into_iter()
@@ -269,11 +269,6 @@ pub(crate) fn cover_url(
         .find_map(|track| track.cover_uri);
     // В ответе ссылка без протокола, а на месте размера стоит `%%`.
     Ok(uri.map(|uri| format!("https://{}", uri.replace("%%", COVER_SIZE))))
-}
-
-#[derive(Deserialize)]
-struct Response {
-    result: Found,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +314,12 @@ impl Track {
         let artist = key(artist);
         artist.is_empty() || self.artists.iter().any(|a| artist.contains(&key(&a.name)))
     }
+}
+
+/// Одно и то же ли это название, если не смотреть на регистр, пробелы и знаки.
+#[cfg(windows)]
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    key(a) == key(b)
 }
 
 /// Текст для сравнения: без регистра, пробелов и знаков.
